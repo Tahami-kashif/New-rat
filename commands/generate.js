@@ -6231,6 +6231,92 @@ if (githubPushPatterns.some(pattern => pattern.test(lowerPrompt))) {
   // Step 6: Push to GitHub
   console.log(chalk.gray("  Pushing to GitHub...\n"));
 
+  // ── FIX: Detect and fix nested git repositories BEFORE push ─────────────
+  // This is a common issue where subfolders have their own .git folder,
+  // causing them to be treated as submodules instead of regular files
+  console.log(chalk.gray("  Checking for nested git repositories...\n"));
+  let nestedGitFound = false;
+  try {
+    const findGitFolders = (dir) => {
+      const results = [];
+      const skipDirs = new Set(["node_modules", ".git", ".next", "dist", "build"]);
+      
+      function walk(currentDir, depth = 0) {
+        if (depth > 4) return; // Limit search depth
+        try {
+          const items = fs.readdirSync(currentDir);
+          for (const item of items) {
+            if (skipDirs.has(item)) continue;
+            const fullPath = path.join(currentDir, item);
+            const stat = fs.statSync(fullPath);
+            
+            if (stat.isDirectory()) {
+              if (item === ".git") {
+                results.push(currentDir);
+                return;
+              }
+              walk(fullPath, depth + 1);
+            }
+          }
+        } catch {}
+      }
+      
+      walk(dir);
+      return results;
+    };
+
+    const nestedGitFolders = findGitFolders(process.cwd());
+    
+    if (nestedGitFolders.length > 0) {
+      nestedGitFound = true;
+      console.log(chalk.yellow(`  ⚠ Found ${nestedGitFolders.length} nested git repository(s):\n`));
+      
+      for (const gitFolder of nestedGitFolders) {
+        const relativePath = path.relative(process.cwd(), gitFolder);
+        console.log(chalk.yellow(`    - ${relativePath}/.git\n`));
+        
+        // Remove the nested .git folder
+        console.log(chalk.gray(`  Removing nested git repo: ${relativePath}\n`));
+        try {
+          const nestedGitPath = path.join(gitFolder, ".git");
+          
+          // Windows: use rmdir /S /Q, Unix: rm -rf
+          if (process.platform === "win32") {
+            execSync(`rmdir /S /Q "${nestedGitPath}"`, { stdio: "pipe" });
+          } else {
+            execSync(`rm -rf "${nestedGitPath}"`, { stdio: "pipe" });
+          }
+          
+          // Remove from git cache (submodule reference)
+          try {
+            execSync(`git rm --cached "${relativePath}"`, { stdio: "pipe" });
+          } catch {}
+          
+          console.log(chalk.green(`  ✓ Removed nested git repo\n`));
+        } catch (removeErr) {
+          console.log(chalk.red(`  ⚠ Could not remove: ${removeErr.message}\n`));
+        }
+      }
+      
+      // Re-add all files properly
+      console.log(chalk.gray("  Re-adding all files to git...\n"));
+      try {
+        if (process.platform === "win32") {
+          execSync('git add -A', { stdio: "pipe" });
+        } else {
+          execSync("git add -A", { stdio: "pipe" });
+        }
+        console.log(chalk.green("  ✓ Files re-added\n"));
+      } catch (addErr) {
+        console.log(chalk.yellow(`  ⚠ Could not add files: ${addErr.message}\n`));
+      }
+    } else {
+      console.log(chalk.green("  ✓ No nested git folders found\n"));
+    }
+  } catch (checkErr) {
+    console.log(chalk.yellow(`  ⚠ Could not check nested git folders: ${checkErr.message}\n`));
+  }
+
   // Detect current branch name - default to master
   let currentBranch = "master";
   try {
@@ -6239,16 +6325,55 @@ if (githubPushPatterns.some(pattern => pattern.test(lowerPrompt))) {
     currentBranch = "master";
   }
 
-  // Always rename to master if on main
-  if (currentBranch === "main") {
-    console.log(chalk.yellow("  ⚠ Renaming 'main' to 'master'...\n"));
-    try {
-      execSync("git branch -m main master", { stdio: "pipe" });
-      currentBranch = "master";
-      console.log(chalk.green("  ✓ Branch renamed to 'master'\n"));
-    } catch (renameErr) {
-      console.log(chalk.yellow(`  ⚠ Could not rename branch: ${renameErr.message}\n`));
+  // Smart branch handling: check remote branches and use the correct one
+  try {
+    const remoteBranches = execSync("git ls-remote --heads origin", { encoding: "utf8", stdio: "pipe" }).trim();
+    const hasMain = remoteBranches.includes("refs/heads/main");
+    const hasMaster = remoteBranches.includes("refs/heads/master");
+
+    if (currentBranch === "main" && hasMain) {
+      console.log(chalk.green("  ✓ Using 'main' branch\n"));
+    } else if (currentBranch === "master" && hasMaster) {
+      console.log(chalk.green("  ✓ Using 'master' branch\n"));
+    } else if (currentBranch === "main" && hasMaster && !hasMain) {
+      // On main locally, but remote only has master - rename to master
+      console.log(chalk.yellow("  ⚠ Remote uses 'master', renaming local 'main' to 'master'...\n"));
+      try {
+        execSync("git branch -m main master", { stdio: "pipe" });
+        currentBranch = "master";
+        console.log(chalk.green("  ✓ Branch renamed to 'master'\n"));
+      } catch (renameErr) {
+        console.log(chalk.yellow(`  ⚠ Could not rename: ${renameErr.message}\n`));
+      }
+    } else if (currentBranch === "master" && hasMain && !hasMaster) {
+      // On master locally, but remote only has main - rename to main
+      console.log(chalk.yellow("  ⚠ Remote uses 'main', renaming local 'master' to 'main'...\n"));
+      try {
+        execSync("git branch -m master main", { stdio: "pipe" });
+        currentBranch = "main";
+        console.log(chalk.green("  ✓ Branch renamed to 'main'\n"));
+      } catch (renameErr) {
+        console.log(chalk.yellow(`  ⚠ Could not rename: ${renameErr.message}\n`));
+      }
+    } else if (!hasMain && !hasMaster) {
+      // First push - use master by default
+      if (currentBranch === "main") {
+        console.log(chalk.yellow("  ⚠ First push - using 'master' branch (renaming from 'main')...\n"));
+        try {
+          execSync("git branch -m main master", { stdio: "pipe" });
+          currentBranch = "master";
+          console.log(chalk.green("  ✓ Branch renamed to 'master'\n"));
+        } catch (renameErr) {
+          console.log(chalk.yellow(`  ⚠ Could not rename: ${renameErr.message}\n`));
+        }
+      } else {
+        console.log(chalk.green(`  ✓ Using '${currentBranch}' branch (first push)\n`));
+      }
+    } else {
+      console.log(chalk.green(`  ✓ Using '${currentBranch}' branch\n`));
     }
+  } catch (e) {
+    console.log(chalk.yellow(`  ⚠ Could not check remote branches: ${e.message}\n`));
   }
 
   // Count files being pushed
