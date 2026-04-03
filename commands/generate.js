@@ -6161,7 +6161,7 @@ if (githubPushPatterns.some(pattern => pattern.test(lowerPrompt))) {
         {
           name: finalRepoName,
           private: false,
-          auto_init: true,
+          auto_init: false,  // Don't create README - let us push our existing commits
           description: "Created by Spark AI CLI"
         },
         {
@@ -6376,15 +6376,18 @@ if (githubPushPatterns.some(pattern => pattern.test(lowerPrompt))) {
     console.log(chalk.yellow(`  ⚠ Could not check remote branches: ${e.message}\n`));
   }
 
-  // Count files being pushed
+  // Count files and commits being pushed
   let fileCount = 0;
   let totalSize = 0;
+  let commitCount = 0;
+  
+  // First count uncommitted changes (staged/unstaged)
   try {
     const gitStatus = execSync("git status --porcelain", { encoding: "utf8", stdio: "pipe" });
     const files = gitStatus.trim().split("\n").filter(f => f.trim());
     fileCount = files.length;
-    
-    // Calculate total size
+
+    // Calculate total size of uncommitted files
     for (const fileLine of files) {
       const filePath = fileLine.slice(3).trim();
       try {
@@ -6394,8 +6397,48 @@ if (githubPushPatterns.some(pattern => pattern.test(lowerPrompt))) {
     }
   } catch {}
 
+  // Count commits that will be pushed
+  try {
+    const logOutput = execSync(`git log origin/${currentBranch}..HEAD --oneline 2>&1`, { encoding: "utf8", stdio: "pipe" });
+    const lines = logOutput.trim().split("\n").filter(l => l.trim());
+    commitCount = lines.length;
+    
+    // If counting commits from remote tracking, also count the files in those commits
+    if (commitCount > 0) {
+      try {
+        const filesInCommits = execSync(`git diff --name-only origin/${currentBranch}..HEAD 2>&1`, { encoding: "utf8", stdio: "pipe" });
+        const uniqueFiles = [...new Set(filesInCommits.trim().split("\n").filter(f => f.trim()))];
+        fileCount = Math.max(fileCount, uniqueFiles.length);
+        
+        // Add size of files in commits
+        for (const filePath of uniqueFiles) {
+          try {
+            const stats = fs.statSync(filePath);
+            totalSize += stats.size;
+          } catch {}
+        }
+      } catch {}
+    }
+  } catch {
+    // No remote tracking - count all files in HEAD commit(s)
+    try {
+      const allFiles = execSync("git ls-tree -r HEAD --name-only", { encoding: "utf8", stdio: "pipe" });
+      const fileList = allFiles.trim().split("\n").filter(f => f.trim());
+      fileCount = Math.max(fileCount, fileList.length);
+      
+      // Calculate total size of all tracked files
+      for (const filePath of fileList) {
+        try {
+          const stats = fs.statSync(filePath);
+          totalSize += stats.size;
+        } catch {}
+      }
+    } catch {}
+    commitCount = 1;
+  }
+
   // Show what's being pushed
-  console.log(chalk.cyan(`  📦 Preparing ${fileCount} files (${(totalSize / 1024).toFixed(2)} KB)...\n`));
+  console.log(chalk.cyan(`  📦 Preparing ${commitCount} commit(s) with ${fileCount} files (${(totalSize / 1024).toFixed(2)} KB)...\n`));
   
   // Create progress spinner
   const spinner = ora({
@@ -6405,17 +6448,9 @@ if (githubPushPatterns.some(pattern => pattern.test(lowerPrompt))) {
   }).start();
 
   try {
-    // Get commit count
-    let commitCount = 0;
-    try {
-      const logOutput = execSync(`git log origin/${currentBranch}..HEAD --oneline 2>&1`, { encoding: "utf8", stdio: "pipe" });
-      commitCount = logOutput.trim().split("\n").filter(l => l.trim()).length;
-    } catch {
-      commitCount = 1;
-    }
-
+    // Use already-calculated commitCount
     spinner.text = chalk.hex("#7C9EFF")(`Pushing ${commitCount} commit(s) to ${currentBranch}...`);
-    
+
     // Execute push with progress output piped directly to console
     const pushStartTime = Date.now();
     
@@ -6424,7 +6459,24 @@ if (githubPushPatterns.some(pattern => pattern.test(lowerPrompt))) {
       spinner.stop();
 
       // Run git push and show real-time progress
-      const pushChild = spawn("git", ["push", "-u", "origin", currentBranch, "--progress", "-v"], {
+      const pushArgs = ["push", "-u", "origin", currentBranch, "--progress", "-v"];
+      
+      // Check if this is a first push (no remote tracking branch exists yet)
+      let isFirstPush = false;
+      try {
+        execSync(`git rev-parse --verify origin/${currentBranch}`, { stdio: "pipe" });
+      } catch {
+        isFirstPush = true;
+      }
+      
+      if (isFirstPush) {
+        // For first push to new empty repo, use --force to create the branch
+        // (--force-with-lease requires tracking info which may not exist yet)
+        pushArgs.push("--force");
+        console.log(chalk.yellow("  ⚠ First push - force pushing to create remote branch\n"));
+      }
+      
+      const pushChild = spawn("git", pushArgs, {
         stdio: ["inherit", "pipe", "pipe"],
         env: { ...process.env, GIT_PROGRESS: "1" }
       });
@@ -6645,6 +6697,8 @@ if (githubPushPatterns.some(pattern => pattern.test(lowerPrompt))) {
       console.log(chalk.yellow("  💡 Tip: Remote repository URL may be incorrect.\n"));
     } else if (fullError.includes("failed to push")) {
       console.log(chalk.yellow("  💡 Tip: Try pulling first: git pull origin " + currentBranch + " --rebase\n"));
+    } else if (fullError.includes("divergent") || fullError.includes("non-fast-forward")) {
+      console.log(chalk.yellow("  💡 Tip: Remote has different history. For new repos, try: git push --force-with-lease\n"));
     }
   }
 
