@@ -1,4 +1,5 @@
-import path from "path";
+
+    import path from "path";
 import axios from "axios";
 import fs from "fs";
 import open from "open";
@@ -134,32 +135,75 @@ function searchInFilesMCP(query, dir = process.cwd(), ext = ".ts,.tsx,.js,.jsx")
  */
 async function webSearch(query, options = {}) {
   const { provider = "duckduckgo", count = 5 } = options;
-  
+
   console.log(chalk.gray(`  🔍 Searching web: "${query}"\n`));
-  
+
   try {
-    // DuckDuckGo HTML scraping (no API key needed)
+    // DuckDuckGo HTML scraping (works reliably)
     const res = await axios.get(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
-      headers: { "User-Agent": "Mozilla/5.0" },
+      headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36" },
       timeout: 8000,
     });
-    
-    // Parse results from HTML
+
+    const html = res.data;
     const results = [];
-    const resultRegex = /<a class="result__a" href="([^"]+)">([^<]+)<\/a>/g;
-    let match;
-    let i = 0;
-    while ((match = resultRegex.exec(res.data)) && i < count) {
-      results.push({ title: match[2], url: match[1], snippet: "" });
-      i++;
-    }
     
-    return { success: true, results, provider };
+    // Match: <a rel="nofollow" class="result__a" href="...">TITLE</a>
+    const linkRegex = /<a[^>]*class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/gi;
+    let match;
+    
+    while ((match = linkRegex.exec(html)) !== null && results.length < count) {
+      let rawUrl = match[1];
+      let title = match[2].replace(/<[^>]+>/g, "").trim();
+      
+      // Decode DuckDuckGo redirect URL
+      if (rawUrl.startsWith("//duckduckgo.com/l/?uddg=")) {
+        const parts = rawUrl.split("?uddg=");
+        if (parts.length > 1) {
+          const encoded = parts[1].split("&")[0];
+          try {
+            rawUrl = decodeURIComponent(encoded);
+          } catch (e) {}
+        }
+      } else if (rawUrl.startsWith("//")) {
+        rawUrl = "https:" + rawUrl;
+      }
+      
+      if (title && rawUrl) {
+        results.push({ title, url: rawUrl, snippet: "" });
+      }
+    }
+
+    // Extract snippets
+    const snippetRegex = /<a[^>]*class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
+    let snippetMatch;
+    let snippetIdx = 0;
+    while ((snippetMatch = snippetRegex.exec(html)) !== null && snippetIdx < results.length) {
+      const snippet = snippetMatch[1].replace(/<[^>]+>/g, "").trim();
+      if (snippet && results[snippetIdx]) {
+        results[snippetIdx].snippet = snippet;
+      }
+      snippetIdx++;
+    }
+
+    // Fallback if no results
+    if (results.length === 0) {
+      results.push({
+        title: `Search "${query}" on Google`,
+        url: `https://google.com/search?q=${encodeURIComponent(query)}`,
+        snippet: "Click to view results"
+      });
+    }
+
+    return { success: true, results: results.slice(0, count), provider };
   } catch (e) {
-    // Fallback to simple suggestion
+    console.log(chalk.yellow(`  ⚠️  Search error: ${e.message}, trying fallback...\n`));
+    // Final fallback
     return {
       success: true,
-      results: [{ title: "Search on Google", url: `https://google.com/search?q=${encodeURIComponent(query)}`, snippet: "" }],
+      results: [
+        { title: `Search "${query}" on Google`, url: `https://google.com/search?q=${encodeURIComponent(query)}`, snippet: "" }
+      ],
       provider: "google",
     };
   }
@@ -4757,7 +4801,6 @@ Provide working solution now.`;
   if (success && filesCreated >= MIN_FILES_NEEDED) {
     console.log(chalk.hex("#34D399").bold("  ✓ Application built successfully!"));
     console.log(chalk.hex("#9CA3AF")(`  • ${filesCreated} files created`));
-    console.log(chalk.hex("#9CA3AF")(`  • Total build time: ${totalBuildTime}s`));
     console.log(chalk.hex("#9CA3AF")("  • Dependencies installed"));
     console.log(chalk.hex("#9CA3AF")("  • Development server will start automatically"));
     console.log(chalk.hex("#9CA3AF")("  • Browser opens at http://localhost:3000"));
@@ -7892,3 +7935,60 @@ export default function ${compName}({ className }: ${compName}Props) {
     console.log(chalk.red("❌ Unknown action:"), action, "\n");
   }
 }
+
+// ============================================================
+// EXPORTS - Make all Qwen-like features available to CLI
+// ============================================================
+
+export {
+  // Web Search & Fetch
+  webSearch,
+  webFetch,
+  
+  // Git Integration
+  git,
+  
+  // Testing
+  runTests,
+  generateTestFile,
+  
+  // Linting & Code Review
+  runLint,
+  codeReview,
+  parseLintOutput,
+  
+  // Dependency Graph
+  buildDependencyGraph,
+  visualizeDependencyGraph,
+  
+  // Project Scaffolding
+  scaffoldFromTemplate,
+  PROJECT_TEMPLATES,
+  
+  // Diff & Visualization
+  generateDiff,
+  showDiffPreview,
+  
+  // MCP (Model Context Protocol)
+  initializeMCP,
+  executeMCPCommand,
+  MCP_SERVERS,
+  
+  // Performance Analysis
+  analyzePerformance,
+  
+  // Chat Mode
+  startChatMode,
+  
+  // Utility Functions
+  showThinkingBox,
+  showBox,
+  showReadingFile,
+  runSpinner,
+  saveMemory,
+  getConversationHistory,
+  getLastUserMessage,
+  getLastAssistantMessage,
+  clearMemory
+};
+

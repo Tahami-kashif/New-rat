@@ -60,6 +60,101 @@
       "role": "user",
       "content": "push my code into github",
       "timestamp": "2026-04-03T19:43:50.075Z"
+    },
+    {
+      "role": "user",
+      "content": "hello",
+      "timestamp": "2026-04-03T19:59:11.635Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Hello! How can I help you with your project today?",
+      "timestamp": "2026-04-03T19:59:44.987Z"
+    },
+    {
+      "role": "user",
+      "content": "h",
+      "timestamp": "2026-04-03T20:11:04.785Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Hi there! What would you like to build or fix today?",
+      "timestamp": "2026-04-03T20:11:21.244Z"
+    },
+    {
+      "role": "user",
+      "content": "h",
+      "timestamp": "2026-04-03T20:15:59.067Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Hi! What would you like to build or fix today?",
+      "timestamp": "2026-04-03T20:16:04.538Z"
+    },
+    {
+      "role": "user",
+      "content": "h",
+      "timestamp": "2026-04-03T20:37:23.130Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Hi! What would you like to build or fix today?",
+      "timestamp": "2026-04-03T20:37:30.431Z"
+    },
+    {
+      "role": "user",
+      "content": "kia hal h",
+      "timestamp": "2026-04-03T20:37:39.159Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Sab theek hai! Batao, kya banana ya theek karna hai?",
+      "timestamp": "2026-04-03T20:37:44.154Z"
+    },
+    {
+      "role": "user",
+      "content": "which is expected qwen 3.19",
+      "timestamp": "2026-04-03T20:49:50.728Z"
+    },
+    {
+      "role": "assistant",
+      "content": "The phrase “Qwen 3.19” refers to the **Qwen‑3‑19B** model released by Alibaba Cloud. It is the 19‑billion‑parameter variant of the Qwen‑3 series (the next generation after Qwen‑2). In the context of the Spark AI CLI, the expected model name to use is **\"qwen‑3‑19b\"** (or the equivalent identifier provided by the Qwen‑Code SDK).",
+      "timestamp": "2026-04-03T20:49:58.082Z"
+    },
+    {
+      "role": "user",
+      "content": "which is expected gemini 12.9",
+      "timestamp": "2026-04-03T21:02:24.274Z"
+    },
+    {
+      "role": "assistant",
+      "content": "The Gemini model that corresponds to the \"1.2\" series is identified as **\"gemini-1.2-pro\"** also referenced simply as **\"gemini-1.2\"**). In the context of the Spark AI CLI or any API that requires a model name, you should use the string **\"gemini-1.2-pro\"** as the expected model identifier for the Gemini 1.2 release.",
+      "timestamp": "2026-04-03T21:02:38.128Z"
+    },
+    {
+      "role": "user",
+      "content": "ello",
+      "timestamp": "2026-04-04T20:25:08.847Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Hey there! How can I help you build or fix something today?",
+      "timestamp": "2026-04-04T20:25:16.715Z"
+    },
+    {
+      "role": "user",
+      "content": "hello",
+      "timestamp": "2026-04-04T20:26:59.806Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Hello! How can I help you build or fix something today?",
+      "timestamp": "2026-04-04T20:27:05.633Z"
+    },
+    {
+      "role": "user",
+      "content": "push my code into github",
+      "timestamp": "2026-04-04T20:30:58.349Z"
     }
   ]
 }
