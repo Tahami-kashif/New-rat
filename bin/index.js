@@ -154,8 +154,8 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
     function getSeparators(isActive) {
       const w = getSeparatorWidth();
       if (isActive) {
-        // EXACT Cyan Color (#00FFFF) as shown in your image
-        const top = chalk.hex("#00FFFF")("─".repeat(w));
+        // Exact Custom Color (#95B3D7)
+        const top = chalk.hex("#95B3D7")("─".repeat(w));
         return { TOP: top, BOTTOM: top };
       }
       const line = chalk.gray("─".repeat(w));
