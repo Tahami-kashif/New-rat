@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import chalk from "chalk";
 import figlet from "figlet";
-import generateCode, { 
-  webSearch, 
-  runTests, 
-  runLint, 
-  codeReview, 
-  buildDependencyGraph, 
+import generateCode, {
+  webSearch,
+  runTests,
+  runLint,
+  codeReview,
+  buildDependencyGraph,
   visualizeDependencyGraph,
   scaffoldFromTemplate,
   PROJECT_TEMPLATES,
@@ -32,50 +32,49 @@ try {
   version = pkg.version || "1.0.0";
 } catch (e) {}
 
-const terminalWidth = process.stdout.columns || 80;
+// Dynamic terminal width - updates on resize
+let terminalWidth = process.stdout.columns || 80;
+
+// Listen for terminal resize events
+process.stdout.on('resize', () => {
+  terminalWidth = process.stdout.columns || 80;
+});
 
 console.clear();
 
 // ─── BANNER + INFO BOX ──────────────────────────────
 function drawBannerWithBox() {
   const cwd = process.cwd();
-
+  const figletWidth = Math.min(80, Math.max(40, terminalWidth - 50));
   const banner = figlet.textSync("Spark AI", {
     font: "Standard",
     horizontalLayout: "default",
     verticalLayout: "default",
-    width: 80,
+    width: figletWidth,
     whitespaceBreak: true,
   });
-
   const bannerLines = banner.split("\n");
   const bannerWidth = Math.max(...bannerLines.map((l) => l.length));
-
   const rawLines = [
     ` >_ Spark AI (v${version})`,
     ``,
     ` Spark AI | coder-model (/model to change)`,
     ` ${cwd}`,
   ];
-
   const coloredLines = [
     ` ${chalk.gray(">_")} ${chalk.bold.magenta("Spark AI")} ${chalk.gray(`(v${version})`)}`,
     ``,
     ` ${chalk.white("Spark AI")} ${chalk.gray("| coder-model (/model to change)")}`,
     ` ${chalk.gray(cwd)}`,
   ];
-
   const boxInnerWidth = Math.max(...rawLines.map((l) => l.length)) + 2;
-  const gap = 4;
-
+  const gap = Math.max(2, Math.min(4, terminalWidth - bannerWidth - boxInnerWidth));
   const boxTop = chalk.gray("┌" + "─".repeat(boxInnerWidth) + "┐");
   const boxBottom = chalk.gray("└" + "─".repeat(boxInnerWidth) + "┘");
-
   function boxRow(colored, raw) {
     const pad = boxInnerWidth - raw.length;
     return chalk.gray("│") + colored + " ".repeat(Math.max(0, pad)) + chalk.gray("│");
   }
-
   const boxLines = [
     boxTop,
     boxRow(coloredLines[0], rawLines[0]),
@@ -84,87 +83,439 @@ function drawBannerWithBox() {
     boxRow(coloredLines[3], rawLines[3]),
     boxBottom,
   ];
-
   const totalLines = Math.max(bannerLines.length, boxLines.length);
   const boxOffset = Math.floor((bannerLines.length - boxLines.length) / 2);
-
   for (let i = 0; i < totalLines; i++) {
     const leftLine = (bannerLines[i] || "").padEnd(bannerWidth);
     const boxIndex = i - boxOffset;
-    const rightLine =
-      boxIndex >= 0 && boxIndex < boxLines.length ? boxLines[boxIndex] : "";
+    const rightLine = boxIndex >= 0 && boxIndex < boxLines.length ? boxLines[boxIndex] : "";
     console.log(chalk.cyan(leftLine) + " ".repeat(gap) + rightLine);
   }
 }
 
 drawBannerWithBox();
-console.log();
-console.log(chalk.yellow("  ✨ AI Code Generator.") + "\n");
-console.log(chalk.gray('  Type "exit", "quit" or Ctrl+C to stop the Terminal.\n'));
-console.log(chalk.gray("━".repeat(terminalWidth)));
-console.log();
+console.log('');
+console.log(chalk.yellow("  ✨ AI Code Generator.") + chalk.gray(' | Type "exit" or Ctrl+C to stop'));
 
-// ─── INPUT ──────────────────────────────────────────
-const w = terminalWidth - 2;
-const TOP    = chalk.gray("─".repeat(w));
-const BOTTOM = chalk.gray("─".repeat(w)) + chalk.gray("  ? for shortcuts");
-const PREFIX_COLOR = chalk.gray("✔  ") + chalk.gray("Type your message or @path/to/file ");
+function getSeparatorWidth() {
+  return Math.max(40, terminalWidth - 2);
+}
 
-async function getInput() {
+function drawSeparators() {
+  const w = getSeparatorWidth();
+  const TOP = chalk.gray("━".repeat(w));
+  const BOTTOM = chalk.gray("━".repeat(w));
+  return { TOP, BOTTOM };
+}
+
+let { TOP, BOTTOM } = drawSeparators();
+const PREFIX_TEXT = chalk.gray("✔  ") + chalk.gray("Type your message or @path/to/file ");
+
+process.stdout.on('resize', () => {
+  const updated = drawSeparators();
+  TOP = updated.TOP;
+  BOTTOM = updated.BOTTOM;
+});
+
+async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryIndex = () => -1, showCommandSelectorFn = null, isAfterCommand = false) {
   return new Promise((resolve) => {
     let buf = "";
+    let isCleaningUp = false;
+    let undoHistory = [];
+    let localHistoryIndex = historyIndexRef;
+    let showCommandList = false;
+    let selectedIndex = 0;
+    const maxVisible = 10;
+    let inputBoxDrawn = false;
+    let aiSuggestions = [];
+    let showAiSuggestions = false;
+    let selectedAiSuggestion = 0;
+    let currentAiSuggestion = "";
 
-    // ✅ Sirf 3 lines print karo — koi upar/neeche cursor movement nahi
-    // Line 1: TOP
-    // Line 2: PREFIX + cursor yahan rukta hai (NO \n)
-    // After user types and hits enter → Line 3: BOTTOM
-    process.stdout.write(TOP + "\n");   // line 1
-    process.stdout.write(PREFIX_COLOR);
-    // line 2 — cursor yahan, NO newline
-    
+    const stripAnsi = (str) => str.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
 
-    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+    const cwd = process.cwd();
+    const figletWidth = Math.min(80, Math.max(40, terminalWidth - 50));
+    const banner = figlet.textSync("Spark AI", {
+      font: "Standard",
+      horizontalLayout: "default",
+      verticalLayout: "default",
+      width: figletWidth,
+      whitespaceBreak: true,
+    });
+    const bannerLines = banner.split("\n");
+    const totalBannerRows = Math.max(bannerLines.length, 6);
+    const infoRow = totalBannerRows + 2;
+    const inputStartRow = infoRow + 2;
+    const terminalHeight = process.stdout.rows || 30;
+    const bottomInputRow = Math.max(inputStartRow, terminalHeight - 4);
+
+    function drawAll() {
+      process.stdout.write("\x1b[?25l");
+      const currentInputRow = isAfterCommand ? bottomInputRow : inputStartRow;
+
+      if (isAfterCommand) {
+        process.stdout.write("\n");
+        process.stdout.write(TOP);
+        process.stdout.write("\n");
+        if (buf.length === 0) {
+          process.stdout.write(PREFIX_TEXT);
+        } else if (showCommandList) {
+          process.stdout.write(PREFIX_TEXT);
+        } else {
+          process.stdout.write(chalk.white(buf));
+        }
+        process.stdout.write("\n");
+        process.stdout.write(BOTTOM);
+        const visibleLength = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
+        process.stdout.write(`\x1b[1A\x1b[1G`);
+        process.stdout.write(`\x1b[${visibleLength}C`);
+        process.stdout.write("\x1b[?25h");
+        inputBoxDrawn = true;
+        return;
+      }
+
+      if (showCommandList) {
+        const startIdx = Math.max(0, selectedIndex - Math.floor(maxVisible / 2));
+        const endIdx = Math.min(startIdx + maxVisible, ALL_COMMANDS.length);
+        for (let i = startIdx; i < endIdx; i++) {
+          const cmd = ALL_COMMANDS[i];
+          const isSelected = i === selectedIndex;
+          if (isSelected) {
+            process.stdout.write(
+              chalk.magenta("  ▾") +
+              chalk.magenta(" " + cmd.cmd.padEnd(25)) +
+              chalk.white(cmd.desc) + "\n"
+            );
+          } else {
+            process.stdout.write(
+              chalk.gray("    ") +
+              chalk.gray(cmd.cmd.padEnd(27)) +
+              chalk.gray(cmd.desc) + "\n"
+            );
+          }
+        }
+        process.stdout.write(chalk.gray("  (" + chalk.magenta(selectedIndex + 1) + chalk.gray("/" + ALL_COMMANDS.length + ")")) + "\n");
+        process.stdout.write("\n");
+      }
+
+      const inputBoxRow = Math.min(currentInputRow, terminalHeight - 6);
+      process.stdout.write(`\x1b[${inputBoxRow};1H`);
+      process.stdout.write(TOP);
+      process.stdout.write(`\x1b[${inputBoxRow + 1};1H`);
+      if (buf.length === 0) {
+        process.stdout.write(PREFIX_TEXT);
+      } else if (showCommandList) {
+        process.stdout.write(PREFIX_TEXT);
+      } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
+        const suggestionRemainder = currentAiSuggestion.substring(buf.length);
+        process.stdout.write(chalk.white(buf) + chalk.bgGray(suggestionRemainder));
+      } else {
+        process.stdout.write(chalk.white(buf));
+      }
+      process.stdout.write(`\x1b[${inputBoxRow + 2};1H`);
+      process.stdout.write(BOTTOM);
+      const cursorPos = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
+      process.stdout.write(`\x1b[${inputBoxRow + 1};${cursorPos + 1}H`);
+      process.stdout.write("\x1b[?25h");
+    }
+
+    function updateInput() {
+      process.stdout.write("\x1b[?25l");
+      if (isAfterCommand && inputBoxDrawn) {
+        process.stdout.write("\x1b[2K\x1b[1G");
+        if (buf.length === 0) {
+          process.stdout.write(PREFIX_TEXT);
+        } else if (showCommandList) {
+          process.stdout.write(PREFIX_TEXT);
+        } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
+          const suggestionRemainder = currentAiSuggestion.substring(buf.length);
+          process.stdout.write(chalk.white(buf) + chalk.bgGray(suggestionRemainder));
+        } else {
+          process.stdout.write(chalk.white(buf));
+        }
+        const visibleLength = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
+        process.stdout.write(`\x1b[1G`);
+        process.stdout.write(`\x1b[${visibleLength}C`);
+        process.stdout.write("\x1b[?25h");
+        return;
+      }
+
+      const currentInputRow = inputStartRow;
+      const inputBoxRow = Math.min(currentInputRow, terminalHeight - 6);
+      process.stdout.write(`\x1b[${inputBoxRow};1H`);
+      process.stdout.write("\x1b[J");
+
+      if (showCommandList) {
+        const startIdx = Math.max(0, selectedIndex - Math.floor(maxVisible / 2));
+        const endIdx = Math.min(startIdx + maxVisible, ALL_COMMANDS.length);
+        for (let i = startIdx; i < endIdx; i++) {
+          const cmd = ALL_COMMANDS[i];
+          const isSelected = i === selectedIndex;
+          if (isSelected) {
+            process.stdout.write(
+              chalk.magenta("  ▾") +
+              chalk.magenta(" " + cmd.cmd.padEnd(25)) +
+              chalk.white(cmd.desc) + "\n"
+            );
+          } else {
+            process.stdout.write(
+              chalk.gray("    ") +
+              chalk.gray(cmd.cmd.padEnd(27)) +
+              chalk.gray(cmd.desc) + "\n"
+            );
+          }
+        }
+        process.stdout.write(chalk.gray("  (" + chalk.magenta(selectedIndex + 1) + chalk.gray("/" + ALL_COMMANDS.length + ")")) + "\n");
+        process.stdout.write("\n");
+      }
+
+      process.stdout.write(`\x1b[${inputBoxRow};1H`);
+      process.stdout.write(TOP);
+      process.stdout.write(`\x1b[${inputBoxRow + 1};1H`);
+      if (buf.length === 0) {
+        process.stdout.write(PREFIX_TEXT);
+      } else if (showCommandList) {
+        process.stdout.write(PREFIX_TEXT);
+      } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
+        const suggestionRemainder = currentAiSuggestion.substring(buf.length);
+        process.stdout.write(chalk.white(buf) + chalk.bgGray(suggestionRemainder));
+      } else {
+        process.stdout.write(chalk.white(buf));
+      }
+      process.stdout.write(`\x1b[${inputBoxRow + 2};1H`);
+      process.stdout.write(BOTTOM);
+      const cursorPos = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
+      process.stdout.write(`\x1b[${inputBoxRow + 1};${cursorPos + 1}H`);
+      process.stdout.write("\x1b[?25h");
+    }
+
+    drawAll();
+
+    if (process.stdin.isTTY) {
+      process.stdin.setRawMode(true);
+    }
     process.stdin.resume();
     process.stdin.setEncoding("utf8");
+    process.stdout.write("\x1b[?25h");
 
     function cleanup() {
+      if (isCleaningUp) return;
+      isCleaningUp = true;
+      process.stdout.write("\x1b[?25h");
       if (process.stdin.isTTY) process.stdin.setRawMode(false);
       process.stdin.pause();
       process.stdin.removeListener("data", onKey);
     }
 
     function onKey(key) {
-      // Ctrl+C
+      if (key.length > 1 && key.charCodeAt(0) === 27) {
+        if (key.length >= 3) {
+          const lastChar = key[key.length - 1];
+          if (lastChar === "C") {
+            if (currentAiSuggestion && currentAiSuggestion.length > buf.trimEnd().length) {
+              buf = currentAiSuggestion;
+              currentAiSuggestion = "";
+              showAiSuggestions = false;
+              aiSuggestions = [];
+              updateInput();
+              return;
+            }
+            return;
+          }
+          if (lastChar === "A") {
+            if (showCommandList && selectedIndex > 0) {
+              selectedIndex--;
+              drawAll();
+            }
+            return;
+          }
+          if (lastChar === "B") {
+            if (showCommandList && selectedIndex < ALL_COMMANDS.length - 1) {
+              selectedIndex++;
+              drawAll();
+            }
+            return;
+          }
+        }
+        return;
+      }
+
+      if (key === "\t") {
+        if (currentAiSuggestion && currentAiSuggestion.length > buf.trimEnd().length) {
+          const trimmedBuf = buf.trimEnd();
+          const lastSpaceIndex = trimmedBuf.lastIndexOf(' ');
+          const lastWord = lastSpaceIndex >= 0 ? trimmedBuf.substring(lastSpaceIndex + 1) : trimmedBuf;
+          if (currentAiSuggestion.toLowerCase().includes(lastWord.toLowerCase())) {
+            buf = currentAiSuggestion;
+          }
+          currentAiSuggestion = "";
+          showAiSuggestions = false;
+          aiSuggestions = [];
+          updateInput();
+          return;
+        }
+        showCommandList = !showCommandList;
+        selectedIndex = 0;
+        drawAll();
+        return;
+      }
+
       if (key === "\u0003") {
         cleanup();
         process.stdout.write("\n\n");
         console.log(chalk.gray("  Goodbye!\n"));
         process.exit(0);
-      }
-
-      // Enter
-      if (key === "\r" || key === "\n") {
-        if (buf.trim().length === 0) return; // ignore empty
-        cleanup();
-        // ✅ Newline phir bottom line print karo
-        process.stdout.write("\n" + BOTTOM + "\n\n");
-        resolve(buf.trim());
         return;
       }
 
-      // Backspace
-      if (key === "\u007f" || key === "\b") {
-        if (buf.length > 0) {
-          buf = buf.slice(0, -1);
-          process.stdout.write("\b \b");
+      if (key === "\u0004") {
+        if (buf.trim().length > 0) {
+          cleanup();
+          process.stdout.write("\n");
+          resolve(buf.trim());
         }
         return;
       }
 
-      // Printable char
+      if (key === "\r" || key === "\n") {
+        if (showCommandList && ALL_COMMANDS[selectedIndex]) {
+          cleanup();
+          process.stdout.write("\n");
+          resolve(ALL_COMMANDS[selectedIndex].cmd);
+        } else if (buf.trim().length > 0) {
+          cleanup();
+          process.stdout.write("\n");
+          resolve(buf.trim());
+        }
+        return;
+      }
+
+      if (key === "\u001b" || key === "\u001b[") {
+        if (currentAiSuggestion) {
+          currentAiSuggestion = "";
+          showAiSuggestions = false;
+          aiSuggestions = [];
+          updateInput();
+          return;
+        }
+        buf = "";
+        undoHistory = [];
+        drawAll();
+        return;
+      }
+
+      if (key === "\u007f" || key === "\b") {
+        if (buf.length > 0) {
+          const deletedChar = buf.slice(-1);
+          undoHistory.push(deletedChar);
+          buf = buf.slice(0, -1);
+          if (showCommandList && !buf.startsWith("/")) {
+            showCommandList = false;
+            selectedIndex = 0;
+          }
+          updateInput();
+        }
+        return;
+      }
+
+      if (key === "\u0015") {
+        undoHistory.push(buf);
+        buf = "";
+        showCommandList = false;
+        selectedIndex = 0;
+        drawAll();
+        return;
+      }
+
+      const keyCode = key.charCodeAt(0);
+      if (keyCode === 0x17 || keyCode === 23) {
+        const trimmedBuf = buf.trimEnd();
+        const lastSpaceIndex = trimmedBuf.lastIndexOf(" ");
+        if (lastSpaceIndex === -1) {
+          undoHistory.push(trimmedBuf);
+          buf = "";
+          showCommandList = false;
+          selectedIndex = 0;
+        } else {
+          const deletedWord = trimmedBuf.substring(lastSpaceIndex + 1);
+          undoHistory.push(deletedWord);
+          buf = trimmedBuf.substring(0, lastSpaceIndex + 1);
+          if (!buf.startsWith("/")) {
+            showCommandList = false;
+            selectedIndex = 0;
+          }
+        }
+        drawAll();
+        return;
+      }
+
+      if (key === "\u001a" || key.charCodeAt(0) === 0x1a || key.charCodeAt(0) === 26) {
+        if (undoHistory.length > 0) {
+          const lastDeleted = undoHistory.pop();
+          buf = buf + lastDeleted;
+          if (buf.startsWith("/")) {
+            showCommandList = true;
+          }
+          drawAll();
+        }
+        return;
+      }
+
       if (key >= " ") {
         buf += key;
-        process.stdout.write(chalk.white(key));
+        if (buf === "/") {
+          cleanup();
+          process.stdout.write("\n");
+          resolve("__SHOW_SELECTOR__");
+          return;
+        }
+        if (buf.startsWith("/")) {
+          showCommandList = true;
+          const filterText = buf.toLowerCase();
+          const filteredCmds = ALL_COMMANDS.filter(cmd =>
+            cmd.cmd.toLowerCase().includes(filterText) ||
+            cmd.desc.toLowerCase().includes(filterText)
+          );
+          if (filteredCmds.length > 0) {
+            selectedIndex = ALL_COMMANDS.indexOf(filteredCmds[0]);
+          }
+          showAiSuggestions = false;
+          aiSuggestions = [];
+        } else {
+          showCommandList = false;
+          selectedIndex = 0;
+          const trimmedBuf = buf.trimEnd();
+          const lastSpaceIndex = trimmedBuf.lastIndexOf(' ');
+          const lastWord = lastSpaceIndex >= 0 ? trimmedBuf.substring(lastSpaceIndex + 1) : trimmedBuf;
+          if (lastWord.length >= 1) {
+            generateAiSuggestions(lastWord).then(suggestions => {
+              if (suggestions.length > 0) {
+                const prefix = lastSpaceIndex >= 0 ? trimmedBuf.substring(0, lastSpaceIndex + 1) : '';
+                currentAiSuggestion = prefix + suggestions[0].text;
+                showAiSuggestions = true;
+                aiSuggestions = suggestions.map(s => ({
+                  ...s,
+                  text: prefix + s.text,
+                  display: s.text
+                }));
+                selectedAiSuggestion = 0;
+              } else {
+                currentAiSuggestion = "";
+                showAiSuggestions = false;
+              }
+              updateInput();
+            }).catch(() => {
+              currentAiSuggestion = "";
+              showAiSuggestions = false;
+            });
+          } else {
+            currentAiSuggestion = "";
+            showAiSuggestions = false;
+            aiSuggestions = [];
+          }
+        }
+        updateInput();
       }
     }
 
@@ -172,22 +523,1006 @@ async function getInput() {
   });
 }
 
+// ─── AI IntelliSense ──────────────────────────────────────
+async function generateAiSuggestions(inputText) {
+  const suggestions = [];
+  const lowerInput = inputText.toLowerCase();
+
+  function detectLanguage(text) {
+    const lowerText = text.toLowerCase();
+    const urduWords = [
+      'mjhe', 'mujhe', 'mje', 'mere', 'meri', 'main', 'mein',
+      'kya', 'kia', 'kese', 'kaise', 'kahan', 'kab', 'kyun', 'kaun',
+      'hai', 'ho', 'hoga', 'hoga', 'hein', 'hain', 'h',
+      'bnani', 'banana', 'bnana', 'banane', 'banao',
+      'chahiye', 'chahta', 'chahta hoon', 'chahti',
+      'madad', 'help', 'btao', 'btana',
+      'kro', 'karo', 'kerna', 'karna', 'kerta', 'krna',
+      'likhni', 'likhna', 'likho',
+      'ek', 'aic', 'code', 'website', 'app',
+      'tum', 'ap', 'aap', 'ne', 'ko', 'se', 'aur', 'or',
+      'mje', 'ko', 'bhi', 'hi', 'to', 'hi',
+      'hal', 'haal', 'kaise', 'kese',
+      'rha', 'rhi', 'raha', 'rahi',
+      'nhi', 'nahi', 'bhi', 'bta', 'btao',
+      'ye', 'yeh', 'wo', 'is', 'us',
+      'skte', 'skta', 'skti', 'sakti', 'sakta',
+      'hun', 'ho', 'hein',
+    ];
+    const words = lowerText.split(/\s+/);
+    const firstFewWords = words.slice(0, 3);
+    const urduMatch = firstFewWords.some(word =>
+      urduWords.includes(word) ||
+      urduWords.includes(word.replace(/[?!.,]$/, ''))
+    );
+    const urduPatterns = [
+      /^(mjhe|mujhe|kya|kia|kese|kaise|hal|haal|mera|meri|mere|btao|ek)\s/i,
+      /\s+(hai|ho|h|hein|hain|hoga)\s/i,
+      /\s+bnan/i,
+      /\s+chahiye/i,
+      /\s+kro/i,
+      /\s+kese\s|\s+kaise\s/i,
+    ];
+    if (urduMatch || urduPatterns.some(p => p.test(lowerText))) {
+      return 'urdu';
+    }
+    return 'english';
+  }
+
+  const detectedLang = detectLanguage(inputText);
+
+  // ═══════════════════════════════════════════════════════════
+  // ROMAN URDU PHRASES - ALL SUGGESTIONS
+  // ═══════════════════════════════════════════════════════════
+  const romanUrduPhrases = [
+    // Greetings
+    { text: "assalam o alaikum", desc: "urdu" },
+    { text: "walaikum assalam", desc: "urdu" },
+    { text: "kaise ho", desc: "greeting" },
+    { text: "theek ho", desc: "greeting" },
+    { text: "kaisa chal raha hai", desc: "urdu" },
+    { text: "kya chal raha hai", desc: "urdu" },
+    { text: "sab theek", desc: "urdu" },
+    { text: "kya kar rahe ho", desc: "urdu" },
+    { text: "kahan ho", desc: "urdu" },
+    { text: "kya ho raha hai", desc: "urdu" },
+    { text: "kia hal h", desc: "greeting" },
+    { text: "kia haal h", desc: "greeting" },
+    { text: "kia hal hai", desc: "greeting" },
+    { text: "kia haal hai", desc: "greeting" },
+    { text: "kya haal h", desc: "greeting" },
+    { text: "kya haal hai", desc: "greeting" },
+    { text: "good morning bhai", desc: "greeting" },
+    { text: "good night yaar", desc: "greeting" },
+    { text: "aap kaise hain", desc: "greeting" },
+    { text: "ap theek hain", desc: "greeting" },
+    { text: "ji bilkul", desc: "urdu" },
+    { text: "bilkul theek", desc: "urdu" },
+    { text: "acha hua", desc: "urdu" },
+    { text: "masha allah", desc: "urdu" },
+    { text: "subhan allah", desc: "urdu" },
+    { text: "Allah hafiz", desc: "urdu" },
+    { text: "khuda hafiz", desc: "urdu" },
+    { text: "phir milenge", desc: "urdu" },
+    { text: "dobara aana", desc: "urdu" },
+    { text: "aate rehna", desc: "urdu" },
+    { text: "milte hain", desc: "urdu" },
+    { text: "jaldi milna", desc: "urdu" },
+    { text: "bahut acha laga", desc: "urdu" },
+    { text: "khush raho", desc: "urdu" },
+    { text: "abad raho", desc: "urdu" },
+    { text: "salaamat raho", desc: "urdu" },
+    { text: "dua mein yaad rakhna", desc: "urdu" },
+    { text: "apna khayal rakhna", desc: "urdu" },
+    { text: "take care yaar", desc: "urdu" },
+    { text: "tc bhai", desc: "urdu" },
+    { text: "bye bye", desc: "urdu" },
+    { text: "ciao yaar", desc: "urdu" },
+    { text: "later bhai", desc: "urdu" },
+    { text: "ttyl", desc: "urdu" },
+    { text: "acha chalo", desc: "urdu" },
+    { text: "chalo theek hai", desc: "urdu" },
+    { text: "shukriya", desc: "urdu" },
+    { text: "shukria", desc: "urdu" },
+    { text: "mehrbani", desc: "urdu" },
+    { text: "bahut shukriya", desc: "urdu" },
+
+    // Help & Learning
+    { text: "mjhe madad chahiye", desc: "urdu" },
+    { text: "mjhe help chahiye", desc: "urdu" },
+    { text: "help kro mjhe", desc: "urdu" },
+    { text: "madad chahiye", desc: "urdu" },
+    { text: "kya tum meri madad kr skte ho", desc: "urdu" },
+    { text: "please meri madad karo", desc: "urdu" },
+    { text: "mujhe batao", desc: "urdu" },
+    { text: "mjhe samjhao", desc: "urdu" },
+    { text: "mjhe smjh nhi aya", desc: "urdu" },
+    { text: "zara batao", desc: "urdu" },
+    { text: "mujhe guide karo", desc: "urdu" },
+    { text: "mujhe sikhao", desc: "urdu" },
+    { text: "thoda explain karo", desc: "urdu" },
+    { text: "detail mein batao", desc: "urdu" },
+    { text: "please clarify karo", desc: "urdu" },
+    { text: "mujhe pta nahi", desc: "urdu" },
+    { text: "ye wala samjhao", desc: "urdu" },
+    { text: "isko simple karo", desc: "urdu" },
+    { text: "jaldi batao", desc: "urdu" },
+    { text: "please fast batao", desc: "urdu" },
+    { text: "urgent hai yaar", desc: "urdu" },
+    { text: "abhi chahiye", desc: "urdu" },
+    { text: "thodi der mein batao", desc: "urdu" },
+    { text: "kal tak chahiye", desc: "urdu" },
+    { text: "aaj hi chahiye", desc: "urdu" },
+    { text: "priority hai ye", desc: "urdu" },
+    { text: "pehle ye karo", desc: "urdu" },
+    { text: "is pe focus karo", desc: "urdu" },
+    { text: "ye nahi samjha", desc: "urdu" },
+    { text: "dobara batao", desc: "urdu" },
+    { text: "ek baar aur", desc: "urdu" },
+    { text: "thoda aur detail do", desc: "urdu" },
+    { text: "example de ke batao", desc: "urdu" },
+    { text: "real life example do", desc: "urdu" },
+    { text: "simple words mein", desc: "urdu" },
+    { text: "easy language mein", desc: "urdu" },
+    { text: "bullet points mein", desc: "urdu" },
+    { text: "list mein batao", desc: "urdu" },
+    { text: "steps mein batao", desc: "urdu" },
+    { text: "ek ek kar ke batao", desc: "urdu" },
+    { text: "seedha point pe ao", desc: "urdu" },
+    { text: "to the point raho", desc: "urdu" },
+    { text: "short mein batao", desc: "urdu" },
+    { text: "summary do", desc: "urdu" },
+    { text: "tldr do", desc: "urdu" },
+    { text: "quick answer chahiye", desc: "urdu" },
+    { text: "haan ya na batao", desc: "urdu" },
+    { text: "simple yes no", desc: "urdu" },
+
+    // App/Website Development
+    { text: "mjhe ek website bnani hai", desc: "urdu" },
+    { text: "mjhe ek app bnani hai", desc: "urdu" },
+    { text: "mjhe ek tool banana hai", desc: "urdu" },
+    { text: "mjhe ek project banana hai", desc: "urdu" },
+    { text: "ek website bnao", desc: "urdu" },
+    { text: "ek app bnao", desc: "urdu" },
+    { text: "ek landing page bnao", desc: "urdu" },
+    { text: "mjhe dashboard banana hai", desc: "urdu" },
+    { text: "mjhe API banana hai", desc: "urdu" },
+    { text: "backend banana hai", desc: "urdu" },
+    { text: "frontend banana hai", desc: "urdu" },
+    { text: "fullstack app banana hai", desc: "urdu" },
+    { text: "mobile app bnani hai", desc: "urdu" },
+    { text: "chrome extension bnana hai", desc: "urdu" },
+    { text: "ek bot banana hai", desc: "urdu" },
+    { text: "mjhe CLI tool chahiye", desc: "urdu" },
+    { text: "plugin banana hai", desc: "urdu" },
+    { text: "mjhe template chahiye", desc: "urdu" },
+    { text: "SaaS banana hai", desc: "urdu" },
+    { text: "ecommerce site chahiye", desc: "urdu" },
+    { text: "portfolio website bnani hai", desc: "urdu" },
+    { text: "blog banana hai", desc: "urdu" },
+    { text: "admin panel chahiye", desc: "urdu" },
+    { text: "CRM banana hai", desc: "urdu" },
+    { text: "ERP chahiye", desc: "urdu" },
+    { text: "inventory system banana hai", desc: "urdu" },
+    { text: "booking system chahiye", desc: "urdu" },
+    { text: "chat app banana hai", desc: "urdu" },
+    { text: "video streaming app", desc: "urdu" },
+    { text: "social media app banana hai", desc: "urdu" },
+    { text: "news app chahiye", desc: "urdu" },
+    { text: "weather app banana hai", desc: "urdu" },
+    { text: "todo app banana hai", desc: "urdu" },
+    { text: "notes app chahiye", desc: "urdu" },
+    { text: "calculator banana hai", desc: "urdu" },
+    { text: "quiz app banana hai", desc: "urdu" },
+    { text: "game banana hai", desc: "urdu" },
+
+    // Code Related
+    { text: "mjhe code likhni hai", desc: "urdu" },
+    { text: "mjhe ek function likhni hai", desc: "urdu" },
+    { text: "ye function likhao", desc: "urdu" },
+    { text: "is ka code do", desc: "urdu" },
+    { text: "code fix karo", desc: "urdu" },
+    { text: "bug fix karo", desc: "urdu" },
+    { text: "mera code check karo", desc: "urdu" },
+    { text: "mera code sahi hai", desc: "urdu" },
+    { text: "code optimize karo", desc: "urdu" },
+    { text: "code refactor karo", desc: "urdu" },
+    { text: "unit test likhao", desc: "urdu" },
+
+    // Debugging
+    { text: "meri file open nhi ho rhi", desc: "urdu" },
+    { text: "mere project mein issue hai", desc: "urdu" },
+    { text: "mera app crash ho raha hai", desc: "urdu" },
+    { text: "error aa rha hai", desc: "urdu" },
+    { text: "warning aa rhi hai", desc: "urdu" },
+    { text: "build fail ho rahi hai", desc: "urdu" },
+    { text: "test fail ho raha hai", desc: "urdu" },
+    { text: "import nahi ho raha", desc: "urdu" },
+    { text: "module nahi mil raha", desc: "urdu" },
+    { text: "port already in use", desc: "urdu" },
+    { text: "permission denied aa raha hai", desc: "urdu" },
+    { text: "memory leak hai", desc: "urdu" },
+    { text: "performance slow hai", desc: "urdu" },
+    { text: "ye kyu nahi chal raha", desc: "urdu" },
+    { text: "console mein error hai", desc: "urdu" },
+    { text: "undefined aa raha hai", desc: "urdu" },
+    { text: "null pointer hai", desc: "urdu" },
+    { text: "type error hai", desc: "urdu" },
+    { text: "syntax error hai", desc: "urdu" },
+    { text: "runtime error hai", desc: "urdu" },
+    { text: "network error hai", desc: "urdu" },
+    { text: "CORS error aa raha hai", desc: "urdu" },
+    { text: "401 aa raha hai", desc: "urdu" },
+    { text: "403 forbidden", desc: "urdu" },
+    { text: "404 not found", desc: "urdu" },
+    { text: "500 server error", desc: "urdu" },
+    { text: "502 bad gateway", desc: "urdu" },
+    { text: "503 unavailable", desc: "urdu" },
+    { text: "timeout ho raha hai", desc: "urdu" },
+    { text: "connection refused", desc: "urdu" },
+    { text: "SSL error hai", desc: "urdu" },
+    { text: "certificate error", desc: "urdu" },
+
+    // How to / Learning
+    { text: "kese bnaun", desc: "urdu" },
+    { text: "kese banau", desc: "urdu" },
+    { text: "kese kru", desc: "urdu" },
+    { text: "kese start kru", desc: "urdu" },
+    { text: "kese seekhun", desc: "urdu" },
+    { text: "ye kaise kaam karta hai", desc: "urdu" },
+    { text: "mujhe basics samjhao", desc: "urdu" },
+    { text: "roadmap batao", desc: "urdu" },
+    { text: "resources do", desc: "urdu" },
+    { text: "documentation kahan hai", desc: "urdu" },
+    { text: "tutorial batao", desc: "urdu" },
+    { text: "example do", desc: "urdu" },
+    { text: "step by step batao", desc: "urdu" },
+    { text: "best practices kya hain", desc: "urdu" },
+    { text: "pattern kya use krun", desc: "urdu" },
+    { text: "konsa framework better hai", desc: "urdu" },
+    { text: "comparison batao", desc: "urdu" },
+    { text: "pros cons batao", desc: "urdu" },
+    { text: "architecture samjhao", desc: "urdu" },
+    { text: "design pattern batao", desc: "urdu" },
+    { text: "fundamentals batao", desc: "urdu" },
+    { text: "core concepts samjhao", desc: "urdu" },
+    { text: "advanced concepts batao", desc: "urdu" },
+    { text: "expert level chahiye", desc: "urdu" },
+    { text: "beginner se start karna hai", desc: "urdu" },
+    { text: "zero to hero chahiye", desc: "urdu" },
+    { text: "crash course do", desc: "urdu" },
+    { text: "quick start guide do", desc: "urdu" },
+    { text: "cheat sheet chahiye", desc: "urdu" },
+    { text: "reference card do", desc: "urdu" },
+    { text: "glossary chahiye", desc: "urdu" },
+    { text: "terminology samjhao", desc: "urdu" },
+    { text: "jargon explain karo", desc: "urdu" },
+    { text: "theory samjhao", desc: "urdu" },
+    { text: "practical example do", desc: "urdu" },
+    { text: "real world use case batao", desc: "urdu" },
+    { text: "industry standard kya hai", desc: "urdu" },
+    { text: "company mein kaise hota hai", desc: "urdu" },
+    { text: "production mein kya use hota hai", desc: "urdu" },
+
+    // Commands
+    { text: "btao kese kren", desc: "urdu" },
+    { text: "btao kese kru", desc: "urdu" },
+    { text: "ye generate karo", desc: "urdu" },
+    { text: "content likhao", desc: "urdu" },
+    { text: "email likhao", desc: "urdu" },
+    { text: "message likhao", desc: "urdu" },
+    { text: "readme likhao", desc: "urdu" },
+    { text: "documentation likhao", desc: "urdu" },
+    { text: "summary banao", desc: "urdu" },
+    { text: "list banao", desc: "urdu" },
+    { text: "ideas do", desc: "urdu" },
+    { text: "outline banao", desc: "urdu" },
+    { text: "template banao", desc: "urdu" },
+    { text: "boilerplate do", desc: "urdu" },
+    { text: "sample data do", desc: "urdu" },
+    { text: "dummy data do", desc: "urdu" },
+    { text: "bohat acha", desc: "urdu" },
+    { text: "theek hai", desc: "urdu" },
+    { text: "ok", desc: "urdu" },
+    { text: "hi", desc: "greeting" },
+    { text: "hello", desc: "greeting" },
+
+    // Conversational & Contextual
+    { text: "main chahta hoon", desc: "urdu" },
+    { text: "main chahta hoon ke", desc: "urdu" },
+    { text: "main chahti hoon", desc: "urdu" },
+    { text: "main chahti hoon ke", desc: "urdu" },
+    { text: "mujhe woh chahiye jo", desc: "urdu" },
+    { text: "mujhe woh chahiye tha", desc: "urdu" },
+    { text: "mujhe kuch chahiye", desc: "urdu" },
+    { text: "mujhe kuch chahiye tha", desc: "urdu" },
+    { text: "mujhe abhi chahiye", desc: "urdu" },
+    { text: "kia kar raha ho tum", desc: "urdu" },
+    { text: "kia kar rahi ho tum", desc: "urdu" },
+    { text: "kia kar rahe ho ap", desc: "urdu" },
+    { text: "kia ho raha hai wahan", desc: "urdu" },
+    { text: "kia ho raha tha wahan", desc: "urdu" },
+    { text: "kia soch raha hai tu", desc: "urdu" },
+    { text: "kia soch rahi hai tu", desc: "urdu" },
+    { text: "kia soch rahe ho ap", desc: "urdu" },
+    { text: "kia plan hai tumhara", desc: "urdu" },
+    { text: "kia plan tha tumhara", desc: "urdu" },
+    { text: "main soch raha hoon ke", desc: "urdu" },
+    { text: "main soch rahi hoon ke", desc: "urdu" },
+    { text: "main samajh raha hoon ke", desc: "urdu" },
+    { text: "main samajh nahi raha", desc: "urdu" },
+    { text: "main samajh nahi pa raha", desc: "urdu" },
+    { text: "mujhe samajh nahi aa raha", desc: "urdu" },
+    { text: "mujhe samajh aa gaya ke", desc: "urdu" },
+    { text: "mujhe lagta hai ke", desc: "urdu" },
+    { text: "mujhe nahi lagta ke", desc: "urdu" },
+    { text: "mujhe yakeen hai ke", desc: "urdu" },
+    { text: "mujhe yakeen nahi ke", desc: "urdu" },
+    { text: "mujhe pata hai ke", desc: "urdu" },
+    { text: "mujhe pata nahi tha ke", desc: "urdu" },
+    { text: "mujhe woh wala", desc: "urdu" },
+    { text: "mujhe woh wali", desc: "urdu" },
+    { text: "mujhe woh wale", desc: "urdu" },
+    { text: "mujhe phir se", desc: "urdu" },
+    { text: "mujhe dobara", desc: "urdu" },
+    { text: "mujhe ek baar", desc: "urdu" },
+    { text: "mujhe ek baar aur", desc: "urdu" },
+    { text: "kia tum de sakte ho", desc: "urdu" },
+    { text: "kia tum bata sakte ho", desc: "urdu" },
+    { text: "kia tum kar sakte ho", desc: "urdu" },
+    { text: "kia tum samjha sakte ho", desc: "urdu" },
+    { text: "kia ap de sakte hain", desc: "urdu" },
+    { text: "kia ap bata sakte hain", desc: "urdu" },
+    { text: "kia ap kar sakte hain", desc: "urdu" },
+    { text: "main ja raha hoon", desc: "urdu" },
+    { text: "main aa raha hoon", desc: "urdu" },
+    { text: "main wapas aa raha hoon", desc: "urdu" },
+    { text: "main abhi aa raha hoon", desc: "urdu" },
+    { text: "main thodi der mein", desc: "urdu" },
+    { text: "main kal", desc: "urdu" },
+    { text: "main parso", desc: "urdu" },
+    { text: "main is hafte", desc: "urdu" },
+    { text: "woh jo tha", desc: "urdu" },
+    { text: "woh jo thi", desc: "urdu" },
+    { text: "woh jo the", desc: "urdu" },
+    { text: "woh wala jo", desc: "urdu" },
+    { text: "woh wali jo", desc: "urdu" },
+    { text: "woh cheez jo", desc: "urdu" },
+    { text: "woh baat jo", desc: "urdu" },
+    { text: "woh waqt jo", desc: "urdu" },
+    { text: "woh jagah jo", desc: "urdu" },
+    { text: "woh banda jo", desc: "urdu" },
+    { text: "woh insaan jo", desc: "urdu" },
+    { text: "woh kaam jo", desc: "urdu" },
+    { text: "woh cheez thi jo", desc: "urdu" },
+    { text: "woh baat thi jo", desc: "urdu" },
+    { text: "yad hai na woh", desc: "urdu" },
+    { text: "yad hai woh wala", desc: "urdu" },
+    { text: "yad hai woh wali", desc: "urdu" },
+    { text: "yad hai jab", desc: "urdu" },
+    { text: "yaad aa raha hai", desc: "urdu" },
+    { text: "yaad aa rahi hai", desc: "urdu" },
+    { text: "yaad aa gaya woh", desc: "urdu" },
+    { text: "yaad aa gayi woh", desc: "urdu" },
+    { text: "kal wala", desc: "urdu" },
+    { text: "kal wali", desc: "urdu" },
+    { text: "kal jo hua", desc: "urdu" },
+    { text: "kal jo hogi", desc: "urdu" },
+    { text: "aaj wala", desc: "urdu" },
+    { text: "aaj wali", desc: "urdu" },
+    { text: "aaj jo hua", desc: "urdu" },
+    { text: "abhi wala", desc: "urdu" },
+    { text: "abhi wali", desc: "urdu" },
+    { text: "abhi jo", desc: "urdu" },
+    { text: "pehle wala", desc: "urdu" },
+    { text: "pehle wali", desc: "urdu" },
+    { text: "pehle jo tha", desc: "urdu" },
+    { text: "pehle jo hota tha", desc: "urdu" },
+    { text: "same wala", desc: "urdu" },
+    { text: "same wali", desc: "urdu" },
+    { text: "same jo tha", desc: "urdu" },
+    { text: "waisay hi", desc: "urdu" },
+    { text: "waise hi jo", desc: "urdu" },
+    { text: "thoda sa", desc: "urdu" },
+    { text: "thodi si", desc: "urdu" },
+    { text: "thoda aur", desc: "urdu" },
+    { text: "thodi aur", desc: "urdu" },
+    { text: "bas thoda", desc: "urdu" },
+    { text: "bas thodi", desc: "urdu" },
+    { text: "sirf woh", desc: "urdu" },
+    { text: "sirf woh wala", desc: "urdu" },
+    { text: "sirf woh wali", desc: "urdu" },
+    { text: "kuch aisa", desc: "urdu" },
+    { text: "kuch aisi", desc: "urdu" },
+    { text: "kuch aisa ho", desc: "urdu" },
+
+    // Project Start & Planning
+    { text: "yaar ye project shuru karte hain", desc: "urdu" },
+    { text: "kya plan hai is project ka", desc: "urdu" },
+    { text: "project ki details batao", desc: "urdu" },
+    { text: "requirements kya hain", desc: "urdu" },
+    { text: "kya banana hai exactly", desc: "urdu" },
+    { text: "kya chahiye tumhe", desc: "urdu" },
+    { text: "poori picture explain karo", desc: "urdu" },
+    { text: "scope kya hai", desc: "urdu" },
+    { text: "boundaries kya hain", desc: "urdu" },
+    { text: "kya include hai", desc: "urdu" },
+    { text: "kya exclude hai", desc: "urdu" },
+    { text: "kya must hai", desc: "urdu" },
+    { text: "kya optional hai", desc: "urdu" },
+    { text: "kya nice to have hai", desc: "urdu" },
+    { text: "kya deal breaker hai", desc: "urdu" },
+    { text: "kya acceptable hai", desc: "urdu" },
+    { text: "kya nahi chalega", desc: "urdu" },
+    { text: "final goal kya hai", desc: "urdu" },
+    { text: "end result kya hoga", desc: "urdu" },
+    { text: "success kaisi dikhegi", desc: "urdu" },
+    { text: "kab tak chahiye", desc: "urdu" },
+    { text: "deadline kya hai", desc: "urdu" },
+    { text: "timeline kya hai", desc: "urdu" },
+    { text: "kitna time hai", desc: "urdu" },
+    { text: "waqt kam hai ya zyada", desc: "urdu" },
+    { text: "rush hai ya nahi", desc: "urdu" },
+    { text: "flexibility hai time mein", desc: "urdu" },
+    { text: "extend ho sakta hai", desc: "urdu" },
+    { text: "compress ho sakta hai", desc: "urdu" },
+    { text: "flexible hai ya fixed", desc: "urdu" },
+    { text: "negotiable hai ya nahi", desc: "urdu" },
+
+    // Starting Steps
+    { text: "yahan se shuru karte hain", desc: "urdu" },
+    { text: "pehla qadam ye hai", desc: "urdu" },
+    { text: "pehle ye karna hoga", desc: "urdu" },
+    { text: "is se shuru karein", desc: "urdu" },
+    { text: "yahan foundation rakhein", desc: "urdu" },
+    { text: "yahan base banayein", desc: "urdu" },
+    { text: "yahan planning karein", desc: "urdu" },
+    { text: "yahan strategy banayein", desc: "urdu" },
+    { text: "yahan approach decide karein", desc: "urdu" },
+    { text: "yahan tool choose karein", desc: "urdu" },
+    { text: "yahan framework pick karein", desc: "urdu" },
+    { text: "yahan stack decide karein", desc: "urdu" },
+    { text: "yahan architecture sochein", desc: "urdu" },
+    { text: "yahan design karein", desc: "urdu" },
+    { text: "yahan blueprint banayein", desc: "urdu" },
+    { text: "yahan structure define karein", desc: "urdu" },
+    { text: "yahan wireframe karein", desc: "urdu" },
+    { text: "yahan prototype karein", desc: "urdu" },
+    { text: "yahan proof of concept karein", desc: "urdu" },
+    { text: "yahan test karein", desc: "urdu" },
+    { text: "yahan validate karein", desc: "urdu" },
+    { text: "yahan deliver karein", desc: "urdu" },
+    { text: "yahan deploy karein", desc: "urdu" },
+    { text: "yahan launch karein", desc: "urdu" },
+
+    // Progress Tracking
+    { text: "kya progress hai abhi", desc: "urdu" },
+    { text: "abhi kahan hain hum", desc: "urdu" },
+    { text: "kitna ho gaya", desc: "urdu" },
+    { text: "kitna bacha hai", desc: "urdu" },
+    { text: "aage kya hai", desc: "urdu" },
+    { text: "agla step kya hai", desc: "urdu" },
+    { text: "baad mein kya karein", desc: "urdu" },
+    { text: "is ke baad kya", desc: "urdu" },
+    { text: "phir kya", desc: "urdu" },
+    { text: "end game kya hai", desc: "urdu" },
+    { text: "finish line kahan hai", desc: "urdu" },
+    { text: "kab khatam hoga", desc: "urdu" },
+    { text: "jaldi khatam ho sakta hai", desc: "urdu" },
+    { text: "estimate update karo", desc: "urdu" },
+    { text: "timeline revise karo", desc: "urdu" },
+    { text: "plan adjust karo", desc: "urdu" },
+    { text: "scope change karo", desc: "urdu" },
+    { text: "strategy shift karo", desc: "urdu" },
+    { text: "pivot karo", desc: "urdu" },
+    { text: "back on track aao", desc: "urdu" },
+    { text: "focus wapas lao", desc: "urdu" },
+
+    // Work Style
+    { text: "focused raho", desc: "urdu" },
+    { text: "on task raho", desc: "urdu" },
+    { text: "productive raho", desc: "urdu" },
+    { text: "efficient raho", desc: "urdu" },
+    { text: "effective raho", desc: "urdu" },
+    { text: "quick wins pehle", desc: "urdu" },
+    { text: "low hanging fruit pehle", desc: "urdu" },
+    { text: "simple tasks pehle", desc: "urdu" },
+    { text: "ready to execute pehle", desc: "urdu" },
+    { text: "koi confusion nahi", desc: "urdu" },
+    { text: "sab clear hai", desc: "urdu" },
+    { text: "sab ready hai", desc: "urdu" },
+    { text: "go karo", desc: "urdu" },
+    { text: "execute karo", desc: "urdu" },
+    { text: "ab karo", desc: "urdu" },
+    { text: "turant karo", desc: "urdu" },
+    { text: "action lo", desc: "urdu" },
+    { text: "deliver karo", desc: "urdu" },
+    { text: "results lao", desc: "urdu" },
+    { text: "khatam karo", desc: "urdu" },
+
+    // Completion
+    { text: "sab ho gaya", desc: "urdu" },
+    { text: "sab khatam", desc: "urdu" },
+    { text: "sab complete", desc: "urdu" },
+    { text: "sab done", desc: "urdu" },
+    { text: "sab delivered", desc: "urdu" },
+    { text: "sab deployed", desc: "urdu" },
+    { text: "sab live", desc: "urdu" },
+    { text: "sab working", desc: "urdu" },
+    { text: "sab functional", desc: "urdu" },
+
+    // Review & Check
+    { text: "yeh dekho zara", desc: "urdu" },
+    { text: "is pe nazar daalo", desc: "urdu" },
+    { text: "ye wala check karo", desc: "urdu" },
+    { text: "is ko priority do", desc: "urdu" },
+    { text: "ye urgent hai", desc: "urdu" },
+    { text: "ye blocking hai", desc: "urdu" },
+    { text: "ye unblock karo", desc: "urdu" },
+    { text: "masla hal karo", desc: "urdu" },
+    { text: "issue resolve karo", desc: "urdu" },
+    { text: "problem solve karo", desc: "urdu" },
+    { text: "obstacle remove karo", desc: "urdu" },
+
+    // Learning & Understanding
+    { text: "mujhe kuch pata nahi tha", desc: "urdu" },
+    { text: "ab mujhe pata hai", desc: "urdu" },
+    { text: "seekh liya maine", desc: "urdu" },
+    { text: "samajh gaya main", desc: "urdu" },
+    { text: "clear ho gaya", desc: "urdu" },
+    { text: "confusion door ho gayi", desc: "urdu" },
+    { text: "ab sab samajh mein hai", desc: "urdu" },
+    { text: "picture clear hai", desc: "urdu" },
+    { text: "shukria samjhane ke liye", desc: "urdu" },
+    { text: "helpful tha ye", desc: "urdu" },
+    { text: "useful tha ye", desc: "urdu" },
+    { text: "acha tajurba raha", desc: "urdu" },
+    { text: "beneficial tha ye", desc: "urdu" },
+    { text: "valuable tha ye", desc: "urdu" },
+    { text: "impactful tha ye", desc: "urdu" },
+    { text: "meaningful tha ye", desc: "urdu" },
+
+    // Moving Forward
+    { text: "theek hai ab aage", desc: "urdu" },
+    { text: "chalo aage chalte hain", desc: "urdu" },
+    { text: "next topic pe aate hain", desc: "urdu" },
+    { text: "agla subject kya hai", desc: "urdu" },
+    { text: "aur kya karna hai", desc: "urdu" },
+    { text: "kya remaining hai", desc: "urdu" },
+    { text: "todo mein kya hai", desc: "urdu" },
+    { text: "aaj kya karna hai", desc: "urdu" },
+    { text: "kal kya plan hai", desc: "urdu" },
+    { text: "is hafte kya targets hain", desc: "urdu" },
+
+    // Vision & Goals
+    { text: "long term mein kya vision hai", desc: "urdu" },
+    { text: "mission kya hai", desc: "urdu" },
+    { text: "purpose kya hai", desc: "urdu" },
+    { text: "why kya hai", desc: "urdu" },
+    { text: "motivation kya hai", desc: "urdu" },
+    { text: "target state kya hai", desc: "urdu" },
+    { text: "expected result kya hai", desc: "urdu" },
+    { text: "real result chahiye", desc: "urdu" },
+    { text: "actual output chahiye", desc: "urdu" },
+    { text: "genuine progress chahiye", desc: "urdu" },
+    { text: "real value chahiye", desc: "urdu" },
+    { text: "clear progress chahiye", desc: "urdu" },
+    { text: "visible result chahiye", desc: "urdu" },
+
+    // Communication Style
+    { text: "seedha baat karo", desc: "urdu" },
+    { text: "direct raho", desc: "urdu" },
+    { text: "honest raho", desc: "urdu" },
+    { text: "transparent raho", desc: "urdu" },
+    { text: "open raho", desc: "urdu" },
+    { text: "clear raho", desc: "urdu" },
+    { text: "concise raho", desc: "urdu" },
+    { text: "precise raho", desc: "urdu" },
+    { text: "accurate raho", desc: "urdu" },
+    { text: "correct raho", desc: "urdu" },
+    { text: "truthful raho", desc: "urdu" },
+
+    // Status Update
+    { text: "haan main yahan hoon", desc: "urdu" },
+    { text: "main sun raha hoon", desc: "urdu" },
+    { text: "main samajh raha hoon", desc: "urdu" },
+    { text: "main soch raha hoon", desc: "urdu" },
+    { text: "main analyze kar raha hoon", desc: "urdu" },
+    { text: "main review kar raha hoon", desc: "urdu" },
+    { text: "main execute kar raha hoon", desc: "urdu" },
+    { text: "main deliver kar raha hoon", desc: "urdu" },
+
+    // Action Commands
+    { text: "karo ye abhi", desc: "urdu" },
+    { text: "ye karo please", desc: "urdu" },
+    { text: "zaroor ye karo", desc: "urdu" },
+    { text: "ye important hai karna", desc: "urdu" },
+    { text: "ye must karna hai", desc: "urdu" },
+    { text: "proper karo ye", desc: "urdu" },
+    { text: "correctly karo ye", desc: "urdu" },
+    { text: "carefully karo ye", desc: "urdu" },
+    { text: "thoroughly karo ye", desc: "urdu" },
+    { text: "completely karo ye", desc: "urdu" },
+
+    // Completion Status
+    { text: "aur kuch nahi", desc: "urdu" },
+    { text: "bas itna kaafi hai", desc: "urdu" },
+    { text: "shukriya tumhara", desc: "urdu" },
+    { text: "bahut helpful raha", desc: "urdu" },
+    { text: "maza aaya kaam karte", desc: "urdu" },
+    { text: "productive session tha ye", desc: "urdu" },
+    { text: "successful raha ye", desc: "urdu" },
+    { text: "kaam ho gaya", desc: "urdu" },
+    { text: "target achieve ho gaya", desc: "urdu" },
+    { text: "goal complete ho gaya", desc: "urdu" },
+    { text: "khatam hua kaam", desc: "urdu" },
+    { text: "done ho gaya sab", desc: "urdu" },
+    { text: "all done", desc: "urdu" },
+    { text: "sab theek raha", desc: "urdu" },
+    { text: "sab acha raha", desc: "urdu" },
+    { text: "sab smooth raha", desc: "urdu" },
+    { text: "sab on track raha", desc: "urdu" },
+    { text: "sab perfect raha", desc: "urdu" },
+
+    // Praise & Feedback
+    { text: "bahut acha kiya tumne", desc: "urdu" },
+    { text: "well done", desc: "urdu" },
+    { text: "great job", desc: "urdu" },
+    { text: "excellent work", desc: "urdu" },
+    { text: "outstanding effort", desc: "urdu" },
+    { text: "superb performance", desc: "urdu" },
+    { text: "brilliant execution", desc: "urdu" },
+    { text: "expert level kaam", desc: "urdu" },
+    { text: "professional quality", desc: "urdu" },
+    { text: "world class output", desc: "urdu" },
+  ];
+
+  // ═══════════════════════════════════════════════════════════
+  // ENGLISH PHRASES
+  // ═══════════════════════════════════════════════════════════
+  const englishPhrases = [
+    { text: "hello", desc: "greeting" },
+    { text: "hi", desc: "greeting" },
+    { text: "how are you", desc: "question" },
+    { text: "create a function that", desc: "function" },
+    { text: "create a class for", desc: "class" },
+    { text: "write a test for", desc: "test" },
+    { text: "implement error handling for", desc: "error" },
+    { text: "add validation to", desc: "validation" },
+    { text: "create REST API endpoint for", desc: "API" },
+    { text: "build a web scraper for", desc: "scraper" },
+    { text: "create database schema for", desc: "database" },
+    { text: "implement authentication for", desc: "auth" },
+    { text: "create a React component for", desc: "React" },
+    { text: "write unit tests for", desc: "tests" },
+    { text: "optimize performance of", desc: "performance" },
+    { text: "refactor this code to", desc: "refactor" },
+    { text: "add logging to", desc: "logging" },
+    { text: "create middleware for", desc: "middleware" },
+    { text: "implement caching for", desc: "cache" },
+    { text: "build a CLI tool to", desc: "CLI" },
+    { text: "create a script to", desc: "script" },
+    { text: "generate types for", desc: "types" },
+    { text: "create a utility function to", desc: "utility" },
+    { text: "help me with", desc: "general" },
+    { text: "help", desc: "general" },
+    { text: "he", desc: "common" },
+    { text: "hello world", desc: "example" },
+  ];
+
+  let phraseDatabase = detectedLang === 'urdu' ? romanUrduPhrases : englishPhrases;
+
+  if (inputText.length >= 1) {
+    phraseDatabase.forEach(phrase => {
+      if (phrase.text.toLowerCase().startsWith(lowerInput)) {
+        suggestions.push({
+          text: phrase.text,
+          display: phrase.text,
+          desc: phrase.desc
+        });
+      }
+    });
+  }
+
+  const keywordSuggestions = {
+    "func": "function ",
+    "class": "class ",
+    "test": "write tests for ",
+    "api": "create REST API for ",
+    "auth": "implement authentication for ",
+    "db": "create database schema for ",
+    "react": "create React component for ",
+    "error": "add error handling for ",
+    "valid": "add validation for ",
+    "cache": "implement caching for ",
+    "log": "add logging to ",
+    "cli": "build a CLI tool to ",
+    "web": "build a web scraper for ",
+  };
+
+  if (detectedLang === 'english') {
+    Object.entries(keywordSuggestions).forEach(([keyword, suggestion]) => {
+      if (lowerInput === keyword || lowerInput.startsWith(keyword)) {
+        suggestions.push({
+          text: suggestion,
+          display: suggestion,
+          desc: "keyword"
+        });
+      }
+    });
+  }
+
+  const urduKeywordSuggestions = {
+    "mjhe": "mjhe ek website bnani hai ",
+    "mujhe": "mujhe ek website bnani hai ",
+    "kese": "kese bnaun ",
+    "kaise": "kaise bnaun ",
+    "kya": "kya tum meri madad kr skte ho ",
+    "kia": "kia hal h ",
+    "mera": "mera code sahi hai ",
+    "meri": "meri file open nhi ho rhi ",
+    "bnao": "bnao mujhe ek ",
+    "bna": "banana hai mujhe ek ",
+    "hal": "hal h ",
+    "haal": "haal h ",
+    "kro": "kro mjhe btao ",
+    "btao": "btao kese kru ",
+    "help": "help kro mjhe ",
+    "madad": "madad chahiye ",
+    "code": "code likhni hai mujhe ",
+    "fix": "fix karo ye error ",
+    "error": "error aa rha hai ",
+    "app": "app banana hai mujhe ",
+    "web": "website bnani hai mujhe ",
+    "test": "test likhao is ka ",
+    "bug": "bug fix karo ",
+    "learn": "seekhna chahta hun ",
+    "site": "site bnani hai mujhe ",
+    "func": "function likhao ek ",
+    "db": "database query chahiye ",
+    "sql": "SQL query likhao ",
+    "react": "react component banao ",
+    "node": "nodejs server banao ",
+    "py": "python script chahiye ",
+    "ts": "typescript type banao ",
+    "docker": "dockerfile likhao ",
+    "git": "git command batao ",
+    "css": "css style karo ",
+    "html": "html template do ",
+    "js": "javascript function likhao ",
+    "deploy": "deployment guide do ",
+    "auth": "authentication implement karo ",
+    "cache": "caching setup karo ",
+    "setup": "project setup karo ",
+    "build": "build error fix karo ",
+    "run": "run command batao ",
+  };
+
+  if (detectedLang === 'urdu') {
+    Object.entries(urduKeywordSuggestions).forEach(([keyword, suggestion]) => {
+      if (lowerInput === keyword || lowerInput.startsWith(keyword)) {
+        suggestions.push({
+          text: suggestion,
+          display: suggestion,
+          desc: "urdu"
+        });
+      }
+    });
+  }
+
+  if (suggestions.length === 0 && inputText.length >= 1) {
+    if (detectedLang === 'urdu') {
+      suggestions.push(
+        { text: inputText + " bnani hai", desc: "urdu" },
+        { text: inputText + " banana hai", desc: "urdu" },
+        { text: inputText + " btao", desc: "urdu" },
+        { text: inputText + " kese kru", desc: "urdu" },
+        { text: inputText + " madad chahiye", desc: "urdu" },
+        { text: inputText + " code likhni hai", desc: "urdu" },
+        { text: inputText + " fix karo", desc: "urdu" },
+        { text: inputText + " samjhao", desc: "urdu" },
+        { text: inputText + " kaise kaam karta hai", desc: "urdu" },
+        { text: inputText + " example do", desc: "urdu" },
+        { text: inputText + " likhao", desc: "urdu" },
+        { text: inputText + " setup karo", desc: "urdu" },
+        { text: inputText + " deploy karo", desc: "urdu" },
+        { text: inputText + " optimize karo", desc: "urdu" },
+        { text: inputText + " test karo", desc: "urdu" }
+      );
+    } else {
+      const wordCount = inputText.split(' ').length;
+      if (wordCount === 1) {
+        suggestions.push(
+          { text: inputText + " me create", desc: "create" },
+          { text: inputText + " how to build", desc: "build" },
+          { text: inputText + " write code for", desc: "code" },
+          { text: inputText + " please help me", desc: "help" },
+          { text: inputText + " create a project", desc: "project" }
+        );
+      } else if (wordCount === 2) {
+        suggestions.push(
+          { text: inputText + " that does something", desc: "function" },
+          { text: inputText + " with error handling", desc: "error" },
+          { text: inputText + " using best practices", desc: "best" },
+          { text: inputText + " for my application", desc: "app" },
+          { text: inputText + " step by step", desc: "guide" }
+        );
+      } else {
+        suggestions.push(
+          { text: inputText + " with proper error handling", desc: "error" },
+          { text: inputText + " using modern practices", desc: "modern" },
+          { text: inputText + " that is easy to maintain", desc: "clean" },
+          { text: inputText + " for production use", desc: "prod" },
+          { text: inputText + " with full documentation", desc: "docs" }
+        );
+      }
+    }
+  }
+
+  return suggestions.slice(0, 5);
+}
+
 // ─── SHORTCUTS ──────────────────────────────────────
 function showShortcuts() {
-  console.log(chalk.gray("\n  Shortcuts:\n"));
-  console.log("  " + chalk.white("exit, quit") + "     " + chalk.gray("→ Exit"));
-  console.log("  " + chalk.white("?            ") + "     " + chalk.gray("→ Show shortcuts"));
+  console.log(chalk.gray("\n  ⌨️  Shortcuts:\n"));
+  console.log("  " + chalk.white("exit, quit   ") + "     " + chalk.gray("→ Exit CLI"));
+  console.log("  " + chalk.white("?            ") + "     " + chalk.gray("→ Show this menu"));
   console.log("  " + chalk.white("clear        ") + "     " + chalk.gray("→ Clear screen"));
+  console.log("");
+  console.log("  " + chalk.cyan("Slash Commands:"));
   console.log("  " + chalk.white("/review      ") + "     " + chalk.gray("→ Review code"));
   console.log("  " + chalk.white("/search      ") + "     " + chalk.gray("→ Web search"));
   console.log("  " + chalk.white("/git         ") + "     " + chalk.gray("→ Git operations"));
+  console.log("  " + chalk.white("/github      ") + "     " + chalk.gray("→ Auto-push to GitHub"));
   console.log("  " + chalk.white("/test        ") + "     " + chalk.gray("→ Run tests"));
   console.log("  " + chalk.white("/lint        ") + "     " + chalk.gray("→ Lint code"));
   console.log("  " + chalk.white("/deps        ") + "     " + chalk.gray("→ Dependency graph"));
   console.log("  " + chalk.white("/scaffold    ") + "     " + chalk.gray("→ Scaffold project"));
   console.log("  " + chalk.white("/memory      ") + "     " + chalk.gray("→ View memory"));
+  console.log("");
+  console.log("  " + chalk.cyan("Keyboard Shortcuts:"));
+  console.log("  " + chalk.white("→            ") + "     " + chalk.gray("→ Accept AI suggestion"));
+  console.log("  " + chalk.white("Tab          ") + "     " + chalk.gray("→ Accept suggestion / Open commands"));
+  console.log("  " + chalk.white("Esc          ") + "     " + chalk.gray("→ Dismiss suggestion"));
+  console.log("  " + chalk.white("↑ / ↓        ") + "     " + chalk.gray("→ Navigate suggestions/history"));
+  console.log("  " + chalk.white("Ctrl+W       ") + "     " + chalk.gray("→ Delete last word"));
+  console.log("  " + chalk.white("Ctrl+U       ") + "     " + chalk.gray("→ Clear entire line"));
+  console.log("  " + chalk.white("Ctrl+Z       ") + "     " + chalk.gray("→ Undo deleted text"));
+  console.log("  " + chalk.white("Ctrl+D       ") + "     " + chalk.gray("→ Submit (EOF)"));
   console.log("  " + chalk.white("Ctrl+C       ") + "     " + chalk.gray("→ Force exit"));
   console.log();
+}
+
+// ─── COMMAND SELECTOR MENU ──────────────────────────
+const ALL_COMMANDS = [
+  { cmd: "/help",            desc: "Show all available slash commands" },
+  { cmd: "/clear",           desc: "Clear screen and reset" },
+  { cmd: "/undo",            desc: "Restore last edited file from backup" },
+  { cmd: "/history",         desc: "Show last 10 conversation turns" },
+  { cmd: "/status",          desc: "Project info, file count, session stats" },
+  { cmd: "/chat",            desc: "Start interactive chat mode" },
+  { cmd: "/fast",            desc: "Scaffold a full FastAPI project" },
+  { cmd: "/template",        desc: "Create project from template" },
+  { cmd: "/sp.constitution", desc: "Generate CONSTITUTION.md — AI rules" },
+  { cmd: "/sp.specify",      desc: "Generate SPECIFICATION.md — full spec" },
+  { cmd: "/sp.task",         desc: "Generate TASK.md — task breakdown" },
+  { cmd: "/sp.plan",         desc: "Generate PLAN.md — implementation plan" },
+  { cmd: "/sp.implement",    desc: "Generate IMPLEMENTATION.md" },
+  { cmd: "/search",          desc: "Search the web for documentation" },
+  { cmd: "/fetch",           desc: "Fetch content from a URL" },
+  { cmd: "/git",             desc: "Git operations (status, commit, push)" },
+  { cmd: "/github",          desc: "Auto-create repo & push to GitHub" },
+  { cmd: "/test",            desc: "Run tests with auto-detection" },
+  { cmd: "/lint",            desc: "Run linter and show issues" },
+  { cmd: "/review",          desc: "Code review and best practices" },
+  { cmd: "/graph",           desc: "Visualize dependency graph" },
+  { cmd: "/profile",         desc: "Performance analysis & optimization" },
+  { cmd: "/mcp",             desc: "MCP server status and commands" },
+  { cmd: "/memory",          desc: "View stored memories" },
+  { cmd: "/deps",            desc: "Build dependency graph" },
+  { cmd: "/scaffold",        desc: "Scaffold new project" },
+];
+
+async function showCommandSelector() {
+  return new Promise((resolve) => {
+    let selectedIndex = 0;
+    const maxVisible = 10;
+    function drawSelector() {
+      process.stdout.write("\x1b[H\x1b[2J");
+      console.log(chalk.gray("  Use ↑↓ arrows to navigate | Enter to select | Escape to cancel"));
+      console.log("");
+      const startIdx = Math.max(0, selectedIndex - Math.floor(maxVisible / 2));
+      const endIdx = Math.min(startIdx + maxVisible, ALL_COMMANDS.length);
+      for (let i = startIdx; i < endIdx; i++) {
+        const cmd = ALL_COMMANDS[i];
+        const isSelected = i === selectedIndex;
+        if (isSelected) {
+          console.log(
+            chalk.blue.bold("  ▶ ") +
+            chalk.blueBright.bold(cmd.cmd.padEnd(27)) +
+            chalk.gray("  ") +
+            chalk.blue(cmd.desc)
+          );
+        } else {
+          console.log(
+            chalk.gray("    ") +
+            chalk.gray.dim(cmd.cmd.padEnd(29)) +
+            chalk.gray(" " + cmd.desc)
+          );
+        }
+      }
+      console.log("");
+      console.log(
+        chalk.gray("  Total: ") +
+        chalk.blue.bold(`${ALL_COMMANDS.length} commands`) +
+        chalk.gray(" | Selected: ") +
+        chalk.bgGray.blueBright.bold(` ${selectedIndex + 1}/${ALL_COMMANDS.length} `) +
+        chalk.gray(" → ") +
+        chalk.blueBright.bold(ALL_COMMANDS[selectedIndex].cmd)
+      );
+      console.log("");
+    }
+    drawSelector();
+    if (process.stdin.isTTY) {
+      process.stdin.setRawMode(true);
+    }
+    process.stdin.resume();
+    process.stdin.setEncoding("utf8");
+    function cleanup() {
+      if (process.stdin.isTTY) {
+        process.stdin.setRawMode(false);
+      }
+      process.stdin.pause();
+      process.stdin.removeAllListeners("data");
+    }
+    function onKey(key) {
+      if (key.length > 1 && key.charCodeAt(0) === 27) {
+        const lastChar = key[key.length - 1];
+        if (lastChar === "A") {
+          if (selectedIndex > 0) {
+            selectedIndex--;
+            drawSelector();
+          }
+          return;
+        }
+        if (lastChar === "B") {
+          if (selectedIndex < ALL_COMMANDS.length - 1) {
+            selectedIndex++;
+            drawSelector();
+          }
+          return;
+        }
+        if (key === "\u001b" || key.length === 1) {
+          cleanup();
+          process.stdout.write("\x1b[H\x1b[2J");
+          console.log(chalk.yellow("  ⚠ Selection cancelled\n"));
+          resolve(null);
+          return;
+        }
+      }
+      if (key === "\r" || key === "\n") {
+        cleanup();
+        process.stdout.write("\x1b[H\x1b[2J");
+        const selectedCmd = ALL_COMMANDS[selectedIndex];
+        console.log(chalk.green.bold("\n  ✅ SELECTED: ") + chalk.bgWhite.green.bold(" " + selectedCmd.cmd + " ") + chalk.gray("→ ") + chalk.cyan(selectedCmd.desc) + "\n");
+        resolve(selectedCmd.cmd);
+        return;
+      }
+      if (key === "\u0003") {
+        cleanup();
+        console.log(chalk.gray("\n  Goodbye!\n"));
+        process.exit(0);
+      }
+      if (key === "/") {
+        cleanup();
+        process.stdout.write("\x1b[H\x1b[2J");
+        console.log(chalk.gray("  ↩ Returned to input\n"));
+        resolve(null);
+        return;
+      }
+    }
+    process.stdin.on("data", onKey);
+  });
 }
 
 process.on("SIGINT", () => {
@@ -197,249 +1532,261 @@ process.on("SIGINT", () => {
 
 // ─── MAIN LOOP ───────────────────────────────────────
 async function main() {
+  const commandHistory = [];
+  let historyIndex = -1;
+  let isFirstInput = true;
+
   while (true) {
     try {
-      const input = await getInput();
+      const input = await getInput(commandHistory, historyIndex, () => historyIndex, null, !isFirstInput);
+      process.stdout.write("\n");
       const trimmed = input.trim();
-
-      // Show shortcuts
-      if (trimmed === "?") {
-        showShortcuts();
-        continue;
-      }
-
-      // Clear screen
-      if (trimmed.toLowerCase() === "clear") {
-        console.clear();
-        drawBannerWithBox();
-        console.log();
-        console.log(chalk.yellow("  ✨ AI Code Generator"));
-        console.log(chalk.gray('  Type "exit", "quit" or Ctrl+C to stop\n'));
-        console.log(chalk.gray("━".repeat(terminalWidth)));
-        console.log();
-        continue;
-      }
-
-      // Exit
-      if (trimmed.toLowerCase() === "exit" || trimmed.toLowerCase() === "quit") {
-        console.log(chalk.gray("\n  Goodbye!\n"));
-        process.exit(0);
-      }
-
-      // ─── SLASH COMMANDS ──────────────────────────────
-      
-      // /review - Code review
-      if (trimmed.startsWith("/review")) {
-        const args = trimmed.replace("/review", "").trim();
-        const files = args ? args.split(/\s+/) : [];
-        console.log(chalk.cyan("\n🔍 Running code review...\n"));
-        await codeReview(files.length > 0 ? files : null);
-        console.log();
-        continue;
-      }
-
-      // /search - Web search
-      if (trimmed.startsWith("/search")) {
-        const query = trimmed.replace("/search", "").trim();
-        if (!query) {
-          console.log(chalk.yellow("\n  Usage: /search <query>\n"));
-        } else {
-          console.log(chalk.cyan(`\n🔍 Searching: "${query}"\n`));
-          const results = await webSearch(query, { count: 5 });
-          if (results.success && results.results.length > 0) {
-            console.log(chalk.green(`\n  Found ${results.results.length} results:\n`));
-            results.results.forEach((r, i) => {
-              console.log(`  ${i + 1}. ${chalk.white(r.title)}`);
-              console.log(`     ${chalk.gray(r.url)}\n`);
-            });
-          } else {
-            console.log(chalk.yellow("\n  No results found\n"));
-          }
-        }
-        console.log();
-        continue;
-      }
-
-      // /git - Git operations (but not /github)
-      if (trimmed.startsWith("/git ") || trimmed === "/git") {
-        const args = trimmed.replace("/git", "").trim().split(/\s+/);
-        const command = args[0]?.toLowerCase();
-
-        if (!command) {
-          console.log(chalk.yellow("\n  Git Commands:\n"));
-          console.log("  " + chalk.white("/git status     ") + " → Show status");
-          console.log("  " + chalk.white("/git log        ") + " → Show recent commits");
-          console.log("  " + chalk.white("/git diff       ") + " → Show changes");
-          console.log("  " + chalk.white("/git add        ") + " → Stage files");
-          console.log("  " + chalk.white("/git commit     ") + " → Commit changes");
-          console.log("  " + chalk.white("/git branch     ") + " → Current branch");
-          console.log("  " + chalk.white("/git push       ") + " → Push to remote");
-          console.log();
-        } else if (command === "status") {
-          const status = git.status();
-          if (status.length === 0) {
-            console.log(chalk.green("\n  ✓ Working tree clean\n"));
-          } else {
-            console.log(chalk.cyan("\n📊 Git Status:\n"));
-            status.forEach(s => {
-              const color = s.status === "M" ? "yellow" : s.status === "A" ? "green" : "gray";
-              console.log(`  ${chalk[color](s.status)} ${s.file}`);
-            });
-            console.log();
-          }
-        } else if (command === "log") {
-          const limit = parseInt(args[1]) || 5;
-          const logs = git.log(limit);
-          if (logs.length === 0) {
-            console.log(chalk.yellow("\n  No commits found\n"));
-          } else {
-            console.log(chalk.cyan(`\n📜 Recent Commits (last ${logs.length}):\n`));
-            logs.forEach(log => {
-              console.log(`  ${chalk.gray(log.date)} ${chalk.cyan(log.hash)} ${chalk.white(log.message)} ${chalk.gray(`(${log.author})`)}`);
-            });
-            console.log();
-          }
-        } else if (command === "diff") {
-          const file = args[1];
-          const diff = git.diff(file || "");
-          if (!diff) {
-            console.log(chalk.green("\n  ✓ No changes\n"));
-          } else {
-            console.log(chalk.cyan("\n📝 Changes:\n"));
-            console.log(chalk.gray(diff.split("\n").slice(0, 30).join("\n")));
-            console.log();
-          }
-        } else if (command === "add") {
-          const files = args.slice(1).join(" ") || ".";
-          const success = git.add(files);
-          console.log(success ? chalk.green(`\n  ✓ Staged: ${files}\n`) : chalk.red(`\n  ✗ Failed to stage: ${files}\n`));
-        } else if (command === "commit") {
-          const message = args.slice(1).join(" ");
-          if (!message) {
-            console.log(chalk.yellow("\n  Usage: /git commit <message>\n"));
-          } else {
-            const success = git.commit(message);
-            console.log(success ? chalk.green("\n  ✓ Committed\n") : chalk.red("\n  ✗ Commit failed\n"));
-          }
-        } else if (command === "branch") {
-          const branch = git.branch();
-          console.log(chalk.cyan(`\n🌿 Current branch: ${chalk.white(branch)}\n`));
-        } else if (command === "push") {
-          const branch = args[1] || "main";
-          const success = git.push(branch);
-          console.log(success ? chalk.green(`\n  ✓ Pushed to ${branch}\n`) : chalk.red(`\n  ✗ Push failed\n`));
-        } else {
-          console.log(chalk.yellow(`\n  Unknown git command: ${command}\n`));
+      if (trimmed === "__SHOW_SELECTOR__") {
+        const selectedCmd = await showCommandSelector();
+        if (selectedCmd) {
+          await processCommand(selectedCmd, commandHistory);
         }
         continue;
       }
-
-      // /test - Run tests
-      if (trimmed.startsWith("/test")) {
-        const args = trimmed.replace("/test", "").trim();
-        const watch = args.includes("--watch");
-        const file = args.replace("--watch", "").trim() || null;
-        console.log(chalk.cyan("\n🧪 Running tests...\n"));
-        await runTests({ watch, file });
-        console.log();
-        continue;
+      if (trimmed && (!commandHistory.length || commandHistory[commandHistory.length - 1] !== trimmed)) {
+        commandHistory.push(trimmed);
+        historyIndex = -1;
       }
-
-      // /lint - Lint code
-      if (trimmed.startsWith("/lint")) {
-        const file = trimmed.replace("/lint", "").trim() || null;
-        console.log(chalk.cyan("\n🔍 Linting code...\n"));
-        const result = await runLint(file);
-        if (result.success) {
-          console.log(chalk.green("\n  ✓ Linting passed\n"));
-        } else {
-          console.log(chalk.yellow(`\n  ⚠️  Found ${result.issues?.length || 0} issue(s)\n`));
-          if (result.issues?.length > 0) {
-            result.issues.slice(0, 10).forEach(issue => {
-              const icon = issue.type === "error" ? "✗" : "⚠";
-              const color = issue.type === "error" ? "red" : "yellow";
-              console.log(chalk[color](`  ${icon} ${issue.file}:${issue.line} - ${issue.message}`));
-            });
-          }
-        }
-        console.log();
-        continue;
-      }
-
-      // /deps - Dependency graph
-      if (trimmed.startsWith("/deps")) {
-        const entry = trimmed.replace("/deps", "").trim() || null;
-        console.log(chalk.cyan("\n📊 Building dependency graph...\n"));
-        const graph = buildDependencyGraph();
-        visualizeDependencyGraph(graph, entry);
-        console.log();
-        continue;
-      }
-
-      // /scaffold - Scaffold project
-      if (trimmed.startsWith("/scaffold")) {
-        const args = trimmed.replace("/scaffold", "").trim();
-        if (!args) {
-          console.log(chalk.yellow("\n  Available Templates:\n"));
-          Object.entries(PROJECT_TEMPLATES).forEach(([key, tpl]) => {
-            console.log(`  ${chalk.white(key.padEnd(20))} ${chalk.gray(`- ${tpl.name}`)}`);
-          });
-          console.log(chalk.gray("\n  Usage: /scaffold <template> <project-name>\n"));
-        } else {
-          const parts = args.split(/\s+/);
-          const template = parts[0];
-          const projectName = parts[1] || "my-project";
-          
-          if (!PROJECT_TEMPLATES[template]) {
-            console.log(chalk.yellow(`\n  Template "${template}" not found\n`));
-          } else {
-            await scaffoldFromTemplate(template, projectName);
-          }
-        }
-        console.log();
-        continue;
-      }
-
-      // /memory - View memory
-      if (trimmed.startsWith("/memory")) {
-        console.log(chalk.cyan("\n🧠 Memory:\n"));
-        const memoryPath = path.join(process.cwd(), ".memory.json");
-        if (fs.existsSync(memoryPath)) {
-          const memory = JSON.parse(fs.readFileSync(memoryPath, "utf8"));
-          console.log(chalk.gray("  Memory file: .memory.json\n"));
-          if (memory.global) {
-            console.log(chalk.white("  Global memories:"));
-            Object.entries(memory.global).forEach(([key, value]) => {
-              console.log(`    ${chalk.cyan(key)}: ${chalk.gray(value)}`);
-            });
-          }
-          if (memory.project) {
-            console.log(chalk.white("\n  Project memories:"));
-            Object.entries(memory.project).forEach(([key, value]) => {
-              console.log(`    ${chalk.cyan(key)}: ${chalk.gray(value)}`);
-            });
-          }
-        } else {
-          console.log(chalk.yellow("  No memory file found\n"));
-        }
-        console.log();
-        continue;
-      }
-
-      // Default: Generate code
-      console.log();
-      await generateCode(trimmed);
-      console.log();
-
+      await processCommand(trimmed, commandHistory);
+      isFirstInput = false;
     } catch (error) {
       if (error.isTtyError || error.name === "ExitPromptError") {
         console.log(chalk.gray("\n\n  Goodbye!\n"));
         process.exit(0);
       }
+      await new Promise(r => setTimeout(r, 100));
       console.log(chalk.red("\n❌ Error:"), error.message);
       console.log();
+      await new Promise(r => setTimeout(r, 200));
     }
   }
+}
+
+async function processCommand(trimmed, commandHistory = []) {
+  await new Promise(r => setTimeout(r, 20));
+
+  if (trimmed === "?") {
+    showShortcuts();
+    return;
+  }
+  if (trimmed.toLowerCase() === "clear") {
+    console.clear();
+    drawBannerWithBox();
+    console.log();
+    console.log(chalk.yellow("  ✨ AI Code Generator"));
+    console.log(chalk.gray('  Type "exit", "quit" or Ctrl+C to stop\n'));
+    const w = getSeparatorWidth();
+    console.log(chalk.gray("━".repeat(w)));
+    console.log();
+    return;
+  }
+  if (trimmed.toLowerCase() === "exit" || trimmed.toLowerCase() === "quit") {
+    console.log(chalk.gray("\n  Goodbye!\n"));
+    process.exit(0);
+  }
+  if (trimmed === "/help") {
+    const selectedCmd = await showCommandSelector();
+    if (selectedCmd) {
+      trimmed = selectedCmd;
+    } else {
+      return;
+    }
+  }
+
+  if (trimmed.startsWith("/review")) {
+    const args = trimmed.replace("/review", "").trim();
+    const files = args ? args.split(/\s+/) : [];
+    console.log(chalk.cyan("\n🔍 Running code review...\n"));
+    await codeReview(files.length > 0 ? files : null);
+    console.log();
+    return;
+  }
+
+  if (trimmed.startsWith("/search")) {
+    const query = trimmed.replace("/search", "").trim();
+    if (!query) {
+      console.log(chalk.yellow("\n  Usage: /search <query>\n"));
+    } else {
+      console.log(chalk.cyan(`\n🔍 Searching: "${query}"\n`));
+      const results = await webSearch(query, { count: 5 });
+      if (results.success && results.results.length > 0) {
+        console.log(chalk.green(`\n  Found ${results.results.length} results:\n`));
+        results.results.forEach((r, i) => {
+          console.log(`  ${i + 1}. ${chalk.white(r.title)}`);
+          console.log(`     ${chalk.gray(r.url)}\n`);
+        });
+      } else {
+        console.log(chalk.yellow("\n  No results found\n"));
+      }
+    }
+    console.log();
+    return;
+  }
+
+  if (trimmed.startsWith("/git ") || trimmed === "/git") {
+    const args = trimmed.replace("/git", "").trim().split(/\s+/);
+    const command = args[0]?.toLowerCase();
+    if (!command) {
+      console.log(chalk.yellow("\n  Git Commands:\n"));
+      console.log("  " + chalk.white("/git status     ") + " → Show status");
+      console.log("  " + chalk.white("/git log        ") + " → Show recent commits");
+      console.log("  " + chalk.white("/git diff       ") + " → Show changes");
+      console.log("  " + chalk.white("/git add        ") + " → Stage files");
+      console.log("  " + chalk.white("/git commit     ") + " → Commit changes");
+      console.log("  " + chalk.white("/git branch     ") + " → Current branch");
+      console.log("  " + chalk.white("/git push       ") + " → Push to remote");
+      console.log();
+    } else if (command === "status") {
+      const status = git.status();
+      if (status.length === 0) {
+        console.log(chalk.green("\n  ✓ Working tree clean\n"));
+      } else {
+        console.log(chalk.cyan("\n📊 Git Status:\n"));
+        status.forEach(s => {
+          const color = s.status === "M" ? "yellow" : s.status === "A" ? "green" : "gray";
+          console.log(`  ${chalk[color](s.status)} ${s.file}`);
+        });
+        console.log();
+      }
+    } else if (command === "log") {
+      const limit = parseInt(args[1]) || 5;
+      const logs = git.log(limit);
+      if (logs.length === 0) {
+        console.log(chalk.yellow("\n  No commits found\n"));
+      } else {
+        console.log(chalk.cyan(`\n📜 Recent Commits (last ${logs.length}):\n`));
+        logs.forEach(log => {
+          console.log(`  ${chalk.gray(log.date)} ${chalk.cyan(log.hash)} ${chalk.white(log.message)} ${chalk.gray(`(${log.author})`)}`);
+        });
+        console.log();
+      }
+    } else if (command === "diff") {
+      const file = args[1];
+      const diff = git.diff(file || "");
+      if (!diff) {
+        console.log(chalk.green("\n  ✓ No changes\n"));
+      } else {
+        console.log(chalk.cyan("\n📝 Changes:\n"));
+        console.log(chalk.gray(diff.split("\n").slice(0, 30).join("\n")));
+        console.log();
+      }
+    } else if (command === "add") {
+      const files = args.slice(1).join(" ") || ".";
+      const success = git.add(files);
+      console.log(success ? chalk.green(`\n  ✓ Staged: ${files}\n`) : chalk.red(`\n  ✗ Failed to stage: ${files}\n`));
+    } else if (command === "commit") {
+      const message = args.slice(1).join(" ");
+      if (!message) {
+        console.log(chalk.yellow("\n  Usage: /git commit <message>\n"));
+      } else {
+        const success = git.commit(message);
+        console.log(success ? chalk.green("\n  ✓ Committed\n") : chalk.red("\n  ✗ Commit failed\n"));
+      }
+    } else if (command === "branch") {
+      const branch = git.branch();
+      console.log(chalk.cyan(`\n🌿 Current branch: ${chalk.white(branch)}\n`));
+    } else if (command === "push") {
+      const branch = args[1] || "main";
+      const success = git.push(branch);
+      console.log(success ? chalk.green(`\n  ✓ Pushed to ${branch}\n`) : chalk.red(`\n  ✗ Push failed\n`));
+    } else {
+      console.log(chalk.yellow(`\n  Unknown git command: ${command}\n`));
+    }
+    return;
+  }
+
+  if (trimmed.startsWith("/test")) {
+    const args = trimmed.replace("/test", "").trim();
+    const watch = args.includes("--watch");
+    const file = args.replace("--watch", "").trim() || null;
+    console.log(chalk.cyan("\n🧪 Running tests...\n"));
+    await runTests({ watch, file });
+    console.log();
+    return;
+  }
+
+  if (trimmed.startsWith("/lint")) {
+    const file = trimmed.replace("/lint", "").trim() || null;
+    console.log(chalk.cyan("\n🔍 Linting code...\n"));
+    const result = await runLint(file);
+    if (result.success) {
+      console.log(chalk.green("\n  ✓ Linting passed\n"));
+    } else {
+      console.log(chalk.yellow(`\n  ⚠️  Found ${result.issues?.length || 0} issue(s)\n`));
+      if (result.issues?.length > 0) {
+        result.issues.slice(0, 10).forEach(issue => {
+          const icon = issue.type === "error" ? "✗" : "⚠";
+          const color = issue.type === "error" ? "red" : "yellow";
+          console.log(chalk[color](`  ${icon} ${issue.file}:${issue.line} - ${issue.message}`));
+        });
+      }
+    }
+    console.log();
+    return;
+  }
+
+  if (trimmed.startsWith("/deps")) {
+    const entry = trimmed.replace("/deps", "").trim() || null;
+    console.log(chalk.cyan("\n📊 Building dependency graph...\n"));
+    const graph = buildDependencyGraph();
+    visualizeDependencyGraph(graph, entry);
+    console.log();
+    return;
+  }
+
+  if (trimmed.startsWith("/scaffold")) {
+    const args = trimmed.replace("/scaffold", "").trim();
+    if (!args) {
+      console.log(chalk.yellow("\n  Available Templates:\n"));
+      Object.entries(PROJECT_TEMPLATES).forEach(([key, tpl]) => {
+        console.log(`  ${chalk.white(key.padEnd(20))} ${chalk.gray(`- ${tpl.name}`)}`);
+      });
+      console.log(chalk.gray("\n  Usage: /scaffold <template> <project-name>\n"));
+    } else {
+      const parts = args.split(/\s+/);
+      const template = parts[0];
+      const projectName = parts[1] || "my-project";
+      if (!PROJECT_TEMPLATES[template]) {
+        console.log(chalk.yellow(`\n  Template "${template}" not found\n`));
+      } else {
+        await scaffoldFromTemplate(template, projectName);
+      }
+    }
+    console.log();
+    return;
+  }
+
+  if (trimmed.startsWith("/memory")) {
+    console.log(chalk.cyan("\n🧠 Memory:\n"));
+    const memoryPath = path.join(process.cwd(), ".memory.json");
+    if (fs.existsSync(memoryPath)) {
+      const memory = JSON.parse(fs.readFileSync(memoryPath, "utf8"));
+      console.log(chalk.gray("  Memory file: .memory.json\n"));
+      if (memory.global) {
+        console.log(chalk.white("  Global memories:"));
+        Object.entries(memory.global).forEach(([key, value]) => {
+          console.log(`    ${chalk.cyan(key)}: ${chalk.gray(value)}`);
+        });
+      }
+      if (memory.project) {
+        console.log(chalk.white("\n  Project memories:"));
+        Object.entries(memory.project).forEach(([key, value]) => {
+          console.log(`    ${chalk.cyan(key)}: ${chalk.gray(value)}`);
+        });
+      }
+    } else {
+      console.log(chalk.yellow("  No memory file found\n"));
+    }
+    console.log();
+    return;
+  }
+
+  await generateCode(trimmed);
 }
 
 main().catch((error) => {
