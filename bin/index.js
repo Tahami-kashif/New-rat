@@ -103,8 +103,8 @@ function getSeparatorWidth() {
 
 function drawSeparators() {
   const w = getSeparatorWidth();
-  const TOP = chalk.gray("━".repeat(w));
-  const BOTTOM = chalk.gray("━".repeat(w));
+  const TOP = chalk.gray("─".repeat(w));
+  const BOTTOM = chalk.gray("─".repeat(w));
   return { TOP, BOTTOM };
 }
 
@@ -158,13 +158,23 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
         const startLen = Math.floor(w * 0.15);
         const midLen = Math.floor(w * 0.5);
         const endLen = w - startLen - midLen;
-        const top = chalk.gray("━".repeat(startLen)) + 
-                    chalk.cyan("━".repeat(midLen)) + 
-                    chalk.blueBright("━".repeat(endLen));
+        // Using thin lines '─'
+        const top = chalk.gray("─".repeat(startLen)) + 
+                    chalk.cyan("─".repeat(midLen)) + 
+                    chalk.blueBright("─".repeat(endLen));
         return { TOP: top, BOTTOM: top };
       }
-      const line = chalk.gray("━".repeat(w));
+      // Using thin lines '─'
+      const line = chalk.gray("─".repeat(w));
       return { TOP: line, BOTTOM: line };
+    }
+
+    function drawSeparators() {
+      const w = getSeparatorWidth();
+      // Using thin lines '─'
+      const TOP = chalk.gray("─".repeat(w));
+      const BOTTOM = chalk.gray("─".repeat(w));
+      return { TOP, BOTTOM };
     }
 
     function drawAll() {
@@ -2202,7 +2212,7 @@ async function processCommand(trimmed, commandHistory = []) {
     console.log(chalk.yellow("  ✨ AI Code Generator"));
     console.log(chalk.gray('  Type "exit", "quit" or Ctrl+C to stop\n'));
     const w = getSeparatorWidth();
-    console.log(chalk.gray("━".repeat(w)));
+    console.log(chalk.gray("─".repeat(w)));
     console.log();
     return;
   }
