@@ -154,17 +154,10 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
     function getSeparators(isActive) {
       const w = getSeparatorWidth();
       if (isActive) {
-        // Gradient effect: Gray -> Cyan -> Blue -> Gray
-        const startLen = Math.floor(w * 0.15);
-        const midLen = Math.floor(w * 0.5);
-        const endLen = w - startLen - midLen;
-        // Using thin lines '─'
-        const top = chalk.gray("─".repeat(startLen)) + 
-                    chalk.cyan("─".repeat(midLen)) + 
-                    chalk.blueBright("─".repeat(endLen));
+        // Solid Cyan color exactly like my lines
+        const top = chalk.cyan("─".repeat(w));
         return { TOP: top, BOTTOM: top };
       }
-      // Using thin lines '─'
       const line = chalk.gray("─".repeat(w));
       return { TOP: line, BOTTOM: line };
     }
