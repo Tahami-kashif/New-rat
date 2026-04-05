@@ -173,7 +173,9 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
     function drawAll() {
       process.stdout.write("\x1b[?25l");
       const currentInputRow = isAfterCommand ? bottomInputRow : inputStartRow;
-      const isActive = buf.length > 0;
+      
+      // Always active (colored) to show focus
+      const isActive = true;
       const { TOP, BOTTOM } = getSeparators(isActive);
 
       if (isAfterCommand) {
@@ -266,8 +268,8 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
       const currentInputRow = inputStartRow;
       const inputBoxRow = Math.min(currentInputRow, terminalHeight - 6);
       
-      // Get dynamic separators
-      const isActive = buf.length > 0;
+      // Always active (colored) to show focus
+      const isActive = true;
       const { TOP, BOTTOM } = getSeparators(isActive);
 
       process.stdout.write(`\x1b[${inputBoxRow};1H`);
