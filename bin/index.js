@@ -150,9 +150,28 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
     const terminalHeight = process.stdout.rows || 30;
     const bottomInputRow = Math.max(inputStartRow, terminalHeight - 4);
 
+    // Helper to get separators dynamically
+    function getSeparators(isActive) {
+      const w = getSeparatorWidth();
+      if (isActive) {
+        // Gradient effect: Gray -> Cyan -> Blue -> Gray
+        const startLen = Math.floor(w * 0.15);
+        const midLen = Math.floor(w * 0.5);
+        const endLen = w - startLen - midLen;
+        const top = chalk.gray("━".repeat(startLen)) + 
+                    chalk.cyan("━".repeat(midLen)) + 
+                    chalk.blueBright("━".repeat(endLen));
+        return { TOP: top, BOTTOM: top };
+      }
+      const line = chalk.gray("━".repeat(w));
+      return { TOP: line, BOTTOM: line };
+    }
+
     function drawAll() {
       process.stdout.write("\x1b[?25l");
       const currentInputRow = isAfterCommand ? bottomInputRow : inputStartRow;
+      const isActive = buf.length > 0;
+      const { TOP, BOTTOM } = getSeparators(isActive);
 
       if (isAfterCommand) {
         process.stdout.write("\n");
@@ -209,7 +228,7 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
         process.stdout.write(PREFIX_TEXT);
       } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
         const suggestionRemainder = currentAiSuggestion.substring(buf.length);
-        process.stdout.write(chalk.white(buf) + chalk.bgGray(suggestionRemainder));
+        process.stdout.write(chalk.white(buf) + chalk.gray(suggestionRemainder));
       } else {
         process.stdout.write(chalk.white(buf));
       }
@@ -230,7 +249,7 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
           process.stdout.write(PREFIX_TEXT);
         } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
           const suggestionRemainder = currentAiSuggestion.substring(buf.length);
-          process.stdout.write(chalk.white(buf) + chalk.bgGray(suggestionRemainder));
+          process.stdout.write(chalk.white(buf) + chalk.gray(suggestionRemainder));
         } else {
           process.stdout.write(chalk.white(buf));
         }
@@ -243,6 +262,11 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
 
       const currentInputRow = inputStartRow;
       const inputBoxRow = Math.min(currentInputRow, terminalHeight - 6);
+      
+      // Get dynamic separators
+      const isActive = buf.length > 0;
+      const { TOP, BOTTOM } = getSeparators(isActive);
+
       process.stdout.write(`\x1b[${inputBoxRow};1H`);
       process.stdout.write("\x1b[J");
 
@@ -279,7 +303,7 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
         process.stdout.write(PREFIX_TEXT);
       } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
         const suggestionRemainder = currentAiSuggestion.substring(buf.length);
-        process.stdout.write(chalk.white(buf) + chalk.bgGray(suggestionRemainder));
+        process.stdout.write(chalk.white(buf) + chalk.gray(suggestionRemainder));
       } else {
         process.stdout.write(chalk.white(buf));
       }
@@ -493,13 +517,8 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
               if (suggestions.length > 0) {
                 const prefix = lastSpaceIndex >= 0 ? trimmedBuf.substring(0, lastSpaceIndex + 1) : '';
                 currentAiSuggestion = prefix + suggestions[0].text;
-                showAiSuggestions = true;
-                aiSuggestions = suggestions.map(s => ({
-                  ...s,
-                  text: prefix + s.text,
-                  display: s.text
-                }));
-                selectedAiSuggestion = 0;
+                showAiSuggestions = false; // Disable popup box
+                aiSuggestions = []; // Disable suggestions list
               } else {
                 currentAiSuggestion = "";
                 showAiSuggestions = false;
