@@ -1,0 +1,15 @@
+import type { NextConfig } from "next";
+
+const nextConfig: NextConfig = {
+  /* config options here */,
+  webpackDevMiddleware: (config: any) => {
+    config.watchOptions = {
+      ignored: ["**/node_modules/**", "**/.git/**"],
+      aggregateTimeout: 300,
+      poll: 1000,
+    };
+    return config;
+  },
+};
+
+export default nextConfig;

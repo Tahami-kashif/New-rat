@@ -2,6 +2,31 @@
 
 A powerful AI CLI code generator with **Qwen Code capabilities** built-in. Generate code, review, search, test, lint, and manage projects — all from one terminal interface.
 
+**Version**: 1.2.0 | **License**: MIT | **Status**: ✅ Production Ready
+
+---
+
+## ✨ What's New in v1.2.0
+
+### 🚀 Recent Additions
+- ✅ **Comprehensive `--help` flag** with all commands documented
+- ✅ **`--version` / `-V` flag** for quick version checks
+- ✅ **`--no-color` / `--no-ansi` support** for clean output
+- ✅ **`--json` output mode** for scripting and automation
+- ✅ **`--quiet` / `-q` mode** to suppress banners
+- ✅ **`--verbose` / `-v` debug mode** for troubleshooting
+- ✅ **Persistent REPL history** (saved across sessions)
+- ✅ **Reverse history search** (`Ctrl+R`)
+- ✅ **File path tab completion** (type `@` or `/` and press Tab)
+- ✅ **Standardized exit codes** (0, 1, 2, 64-66, 127, 130)
+- ✅ **`/history` command** to view and search command history
+- ✅ **`/config` command** to view current settings
+- ✅ **Input sanitization & security** (blocks injection, XSS, traversal)
+- ✅ **40+ automated tests** (unit + integration)
+- ✅ **Complete documentation** (FEATURES.md, SECURITY.md)
+
+---
+
 ## ✨ Features (Now with Qwen Code Parity)
 
 ### 🤖 AI Code Generation
@@ -96,11 +121,49 @@ CLI-Agent-Terminal-Publish/
 │   └── index.js           # Main CLI entry with slash commands
 ├── commands/
 │   └── generate.js        # AI code generation + Qwen features
+├── tests/
+│   ├── run-tests.js       # Unit tests (40+ tests)
+│   ├── run-integration-tests.js  # Integration tests
+│   └── master-test-runner.js     # Run complete suite
 ├── package.json
 ├── .mcp.json              # MCP configuration
 ├── .memory.json           # Persistent memory
-└── README.md
+├── README.md              # This file
+├── FEATURES.md            # Complete feature documentation
+└── SECURITY.md            # Security features & best practices
 ```
+
+## 🧪 Testing
+
+### Run All Tests
+```bash
+npm test                      # Run complete test suite
+node tests/master-test-runner.js  # Alternative
+```
+
+### Run Specific Tests
+```bash
+npm run test:unit            # Unit tests only
+npm run test:integration     # Integration tests only
+```
+
+### Test Coverage
+- ✅ Input sanitization (15 tests)
+- ✅ File path validation (3 tests)
+- ✅ History management (3 tests)
+- ✅ JSON output format (2 tests)
+- ✅ Security hardening (4 tests)
+- ✅ Configuration system (1 test)
+- ✅ Exit codes (3 tests)
+- ✅ CLI flags & metadata (11 integration tests)
+
+**Total**: 40+ automated tests
+
+## 📚 Documentation
+
+- **[README.md](README.md)** - Quick overview and getting started
+- **[FEATURES.md](FEATURES.md)** - Complete feature guide (all commands, flags, shortcuts)
+- **[SECURITY.md](SECURITY.md)** - Security features and best practices
 
 ## 🎨 Example Usage
 

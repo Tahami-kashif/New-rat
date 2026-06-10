@@ -19,9 +19,28 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import inquirer from "inquirer";
+import { homedir } from "os";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// ============================================================
+//  CLI ARGUMENTS & GLOBAL FLAGS
+// ============================================================
+
+const args = process.argv.slice(2);
+const NO_COLOR = args.includes("--no-color") || args.includes("--no-ansi") || process.env.NO_COLOR === "true";
+const JSON_OUTPUT = args.includes("--json") || args.includes("--output=json") || args.includes("--output json");
+const QUIET_MODE = args.includes("--quiet") || args.includes("-q");
+const VERBOSE_MODE = args.includes("--verbose") || args.includes("-v");
+const AUTO_MODE = args.includes("--auto") || args.includes("-a");
+const HISTORY_FILE = path.join(homedir(), ".spark-history.json");
+const MAX_HISTORY_ITEMS = 1000;
+
+// Disable colors if requested
+if (NO_COLOR) {
+  chalk.level = 0;
+}
 
 // Read version
 let version = "1.0.0";
@@ -32,6 +51,137 @@ try {
   version = pkg.version || "1.0.0";
 } catch (e) {}
 
+// ============================================================
+//  EXIT CODES - Standardized
+// ============================================================
+const EXIT_CODES = {
+  SUCCESS: 0,
+  GENERAL_ERROR: 1,
+  SYNTAX_ERROR: 2,
+  COMMAND_NOT_FOUND: 127,
+  SIGINT: 130,
+  CONFIG_ERROR: 64,
+  API_ERROR: 65,
+  FILE_ERROR: 66,
+};
+
+// ============================================================
+//  HANDLE --help & --version FLAGS
+// ============================================================
+
+if (args.includes("--help") || args.includes("-h")) {
+  console.log(chalk.bold.cyan("✨ Spark AI CLI - AI Code Generator\n"));
+  console.log(chalk.bold.yellow("USAGE:"));
+  console.log(chalk.white("  spark [options]\n"));
+  
+  console.log(chalk.bold.yellow("OPTIONS:"));
+  const options = [
+    ["--help, -h", "Show this help message"],
+    ["--version, -V", "Show version number"],
+    ["--no-color", "Disable all ANSI color output"],
+    ["--no-ansi", "Same as --no-color"],
+    ["--json", "Output results in JSON format (for scripting)"],
+    ["--output=json", "Same as --json"],
+    ["--quiet, -q", "Suppress banner and non-essential output"],
+    ["--verbose, -v", "Show detailed debug information"],
+  ];
+  options.forEach(([flag, desc]) => {
+    console.log(`  ${chalk.cyan(flag.padEnd(25))} ${chalk.white(desc)}`);
+  });
+  
+  console.log("\n" + chalk.bold.yellow("SLASH COMMANDS:"));
+  const commands = [
+    ["/review [files...]", "Code review and analysis"],
+    ["/search <query>", "Web search for docs/packages"],
+    ["/git <command>", "Git operations (status, log, commit, push)"],
+    ["/test [--watch]", "Run test suite"],
+    ["/lint [file]", "Lint code and show issues"],
+    ["/deps [entry-file]", "Visualize dependency graph"],
+    ["/scaffold <tpl> <name>", "Scaffold new project"],
+    ["/memory", "View stored memories"],
+    ["/undo", "Undo last file operation"],
+    ["/model", "Change AI model"],
+    ["/clear", "Clear screen"],
+    ["/help", "Show command selector"],
+    ["?", "Show keyboard shortcuts"],
+    ["clear", "Clear screen"],
+    ["exit/quit", "Exit CLI"],
+  ];
+  commands.forEach(([cmd, desc]) => {
+    console.log(`  ${chalk.cyan(cmd.padEnd(28))} ${chalk.white(desc)}`);
+  });
+  
+  console.log("\n" + chalk.bold.yellow("ENVIRONMENT VARIABLES:"));
+  const envVars = [
+    ["SPARK_STREAMING", "Enable/disable streaming (default: true)"],
+    ["SPARK_STREAMING_SPEED", "Streaming speed in ms/char (default: 8)"],
+    ["SPARK_AUTO", "Auto-approve operations (default: false)"],
+    ["SPARK_AUTOFIX", "Auto-fix errors (default: true)"],
+    ["NO_COLOR", "Disable colors globally"],
+  ];
+  envVars.forEach(([varName, desc]) => {
+    console.log(`  ${chalk.cyan(varName.padEnd(28))} ${chalk.white(desc)}`);
+  });
+  
+  console.log("\n" + chalk.bold.yellow("EXAMPLES:"));
+  console.log(chalk.white("  spark                          # Start interactive mode"));
+  console.log(chalk.white("  spark --no-color               # Start without colors"));
+  console.log(chalk.white("  spark --json                   # JSON output mode"));
+  console.log(chalk.white("  spark --verbose                # Verbose debug mode\n"));
+  
+  console.log(chalk.gray(`Version: ${version}`));
+  console.log(chalk.gray("License: MIT\n"));
+  process.exit(EXIT_CODES.SUCCESS);
+}
+
+if (args.includes("--version") || args.includes("-V")) {
+  if (JSON_OUTPUT) {
+    console.log(JSON.stringify({ name: "spark-ai", version }, null, 2));
+  } else {
+    console.log(version);
+  }
+  process.exit(EXIT_CODES.SUCCESS);
+}
+
+// ============================================================
+//  HISTORY MANAGEMENT - Persistent REPL History
+// ============================================================
+
+function loadHistory() {
+  try {
+    if (fs.existsSync(HISTORY_FILE)) {
+      const data = JSON.parse(fs.readFileSync(HISTORY_FILE, "utf8"));
+      return Array.isArray(data) ? data.slice(-MAX_HISTORY_ITEMS) : [];
+    }
+  } catch (e) {
+    if (VERBOSE_MODE) {
+      console.error(chalk.yellow(`[WARN] Failed to load history: ${e.message}`));
+    }
+  }
+  return [];
+}
+
+function saveHistory(history) {
+  try {
+    const historyDir = path.dirname(HISTORY_FILE);
+    if (!fs.existsSync(historyDir)) {
+      fs.mkdirSync(historyDir, { recursive: true });
+    }
+    const trimmed = history.slice(-MAX_HISTORY_ITEMS);
+    fs.writeFileSync(HISTORY_FILE, JSON.stringify(trimmed, null, 2), "utf8");
+  } catch (e) {
+    if (VERBOSE_MODE) {
+      console.error(chalk.yellow(`[WARN] Failed to save history: ${e.message}`));
+    }
+  }
+}
+
+function addToHistory(history, command) {
+  if (!command || command.trim() === "") return history;
+  if (history.length > 0 && history[history.length - 1] === command) return history;
+  return [...history, command];
+}
+
 // Dynamic terminal width - updates on resize
 let terminalWidth = process.stdout.columns || 80;
 
@@ -40,10 +190,14 @@ process.stdout.on('resize', () => {
   terminalWidth = process.stdout.columns || 80;
 });
 
-console.clear();
+// Skip banner in quiet mode
+if (!QUIET_MODE) {
+  console.clear();
+}
 
 // ─── BANNER + INFO BOX ──────────────────────────────
 function drawBannerWithBox() {
+  if (QUIET_MODE) return; // Skip banner in quiet mode
   const cwd = process.cwd();
   const figletWidth = Math.min(80, Math.max(40, terminalWidth - 50));
   const banner = figlet.textSync("Spark AI", {
@@ -98,18 +252,26 @@ console.log('');
 console.log(chalk.yellow("  ✨ AI Code Generator.") + chalk.gray(' | Type "exit" or Ctrl+C to stop'));
 
 function getSeparatorWidth() {
-  return Math.max(40, terminalWidth - 2);
+  // Use 90% of terminal width, max 120 chars to prevent overflow
+  const width = Math.floor(terminalWidth * 0.9);
+  return Math.max(40, Math.min(width, 120));
+}
+
+// Helper to wrap text to fit within separator width
+function wrapTextToBox(text, maxWidth) {
+  if (text.length <= maxWidth) return text;
+  return text.substring(0, maxWidth - 1) + "…";
 }
 
 function drawSeparators() {
   const w = getSeparatorWidth();
-  const TOP = chalk.gray("─".repeat(w));
-  const BOTTOM = chalk.gray("─".repeat(w));
+  const TOP = chalk.hex("#60A5FA")("─".repeat(w));
+  const BOTTOM = chalk.hex("#60A5FA")("─".repeat(w));
   return { TOP, BOTTOM };
 }
 
 let { TOP, BOTTOM } = drawSeparators();
-const PREFIX_TEXT = chalk.gray("✔  ") + chalk.gray("Type your message or @path/to/file ");
+const PREFIX_TEXT = chalk.hex("#60A5FA")("✔  ") + chalk.gray("Type your message or @path/to/file ");
 
 process.stdout.on('resize', () => {
   const updated = drawSeparators();
@@ -117,7 +279,7 @@ process.stdout.on('resize', () => {
   BOTTOM = updated.BOTTOM;
 });
 
-async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryIndex = () => -1, showCommandSelectorFn = null, isAfterCommand = false) {
+async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryIndex = () => -1, showCommandSelectorFn = null, isAfterCommand = false, persistentHistory = []) {
   return new Promise((resolve) => {
     let buf = "";
     let isCleaningUp = false;
@@ -131,6 +293,19 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
     let showAiSuggestions = false;
     let selectedAiSuggestion = 0;
     let currentAiSuggestion = "";
+    let pastedContent = "";  // Store pasted content for display
+    let isPasteMode = false;  // Track if we're showing pasted content
+    
+    // Reverse search state (Ctrl+R)
+    let isReverseSearch = false;
+    let reverseSearchQuery = "";
+    let reverseSearchResults = [];
+    let reverseSearchIndex = 0;
+    
+    // File path completion state
+    let isPathCompletion = false;
+    let pathSuggestions = [];
+    let pathSuggestionIndex = 0;
 
     const stripAnsi = (str) => str.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
 
@@ -153,9 +328,9 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
     // Helper to get separators dynamically
     function getSeparators(isActive) {
       const w = getSeparatorWidth();
+      // Vibrant blue color (#60A5FA) for active input
       if (isActive) {
-        // Exact Custom Color (#95B3D7)
-        const top = chalk.hex("#95B3D7")("─".repeat(w));
+        const top = chalk.hex("#60A5FA")("─".repeat(w));
         return { TOP: top, BOTTOM: top };
       }
       const line = chalk.gray("─".repeat(w));
@@ -164,9 +339,9 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
 
     function drawSeparators() {
       const w = getSeparatorWidth();
-      // Using thin lines '─'
-      const TOP = chalk.gray("─".repeat(w));
-      const BOTTOM = chalk.gray("─".repeat(w));
+      // Vibrant blue separators
+      const TOP = chalk.hex("#60A5FA")("─".repeat(w));
+      const BOTTOM = chalk.hex("#60A5FA")("─".repeat(w));
       return { TOP, BOTTOM };
     }
 
@@ -182,18 +357,48 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
         process.stdout.write("\n");
         process.stdout.write(TOP);
         process.stdout.write("\n");
-        if (buf.length === 0) {
-          process.stdout.write(PREFIX_TEXT);
-        } else if (showCommandList) {
-          process.stdout.write(PREFIX_TEXT);
+
+        // Handle multi-line content
+        const bufLines = buf.split("\n");
+        if (bufLines.length > 1) {
+          // Multi-line: show all lines (max 8 visible)
+          const linesToShow = Math.min(bufLines.length, 8);
+          for (let i = 0; i < linesToShow; i++) {
+            const line = bufLines[i];
+            const displayLine = line.length > (terminalWidth - 6)
+              ? line.substring(0, terminalWidth - 6) + "…"
+              : line;
+            process.stdout.write("  " + chalk.white(displayLine));
+            if (i < linesToShow - 1) {
+              process.stdout.write("\n");
+            }
+          }
+          
+          // Show indicator if more lines exist
+          if (bufLines.length > linesToShow) {
+            const remaining = bufLines.length - linesToShow;
+            process.stdout.write("\n" + chalk.dim(`  ... and ${remaining} more line${remaining > 1 ? 's' : ''}`));
+          }
         } else {
-          process.stdout.write(chalk.white(buf));
+          // Single-line
+          if (buf.length === 0) {
+            process.stdout.write(PREFIX_TEXT);
+          } else if (showCommandList) {
+            process.stdout.write(PREFIX_TEXT);
+          } else {
+            process.stdout.write("  " + chalk.white(buf));
+          }
         }
+
         process.stdout.write("\n");
         process.stdout.write(BOTTOM);
-        const visibleLength = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
-        process.stdout.write(`\x1b[1A\x1b[1G`);
-        process.stdout.write(`\x1b[${visibleLength}C`);
+
+        if (bufLines.length === 1) {
+          const visibleLength = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
+          process.stdout.write(`\x1b[1A\x1b[1G`);
+          process.stdout.write(`\x1b[${Math.min(visibleLength + 2, terminalWidth - 1)}C`);
+        }
+
         process.stdout.write("\x1b[?25h");
         inputBoxDrawn = true;
         return;
@@ -224,30 +429,33 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
       }
 
       const inputBoxRow = Math.min(currentInputRow, terminalHeight - 6);
+      
+      // Handle multi-line buffer (for pasted content)
+      const bufLines = buf.split("\n");
+      const isMultiLine = bufLines.length > 1;
+      
       process.stdout.write(`\x1b[${inputBoxRow};1H`);
       process.stdout.write(TOP);
-      process.stdout.write(`\x1b[${inputBoxRow + 1};1H`);
-      if (buf.length === 0) {
-        process.stdout.write(PREFIX_TEXT);
-      } else if (showCommandList) {
-        process.stdout.write(PREFIX_TEXT);
-      } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
-        const suggestionRemainder = currentAiSuggestion.substring(buf.length);
-        process.stdout.write(chalk.white(buf) + chalk.gray(suggestionRemainder));
+      
+      if (isMultiLine) {
+        // Multi-line display (pasted content)
+        for (let i = 0; i < bufLines.length; i++) {
+          process.stdout.write(`\x1b[${inputBoxRow + 1 + i};1H`);
+          process.stdout.write("\x1b[2K");  // Clear line
+          const line = bufLines[i];
+          const displayLine = line.length > (terminalWidth - 4)
+            ? line.substring(0, terminalWidth - 4)
+            : line;
+          process.stdout.write("  ");  // Left padding
+          process.stdout.write(chalk.white(displayLine));
+        }
+        const bottomRow = inputBoxRow + 1 + bufLines.length;
+        process.stdout.write(`\x1b[${bottomRow};1H`);
+        process.stdout.write(BOTTOM);
+        process.stdout.write(`\x1b[${inputBoxRow + 1};1H`);
       } else {
-        process.stdout.write(chalk.white(buf));
-      }
-      process.stdout.write(`\x1b[${inputBoxRow + 2};1H`);
-      process.stdout.write(BOTTOM);
-      const cursorPos = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
-      process.stdout.write(`\x1b[${inputBoxRow + 1};${cursorPos + 1}H`);
-      process.stdout.write("\x1b[?25h");
-    }
-
-    function updateInput() {
-      process.stdout.write("\x1b[?25l");
-      if (isAfterCommand && inputBoxDrawn) {
-        process.stdout.write("\x1b[2K\x1b[1G");
+        // Single-line display (normal input)
+        process.stdout.write(`\x1b[${inputBoxRow + 1};1H`);
         if (buf.length === 0) {
           process.stdout.write(PREFIX_TEXT);
         } else if (showCommandList) {
@@ -258,6 +466,53 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
         } else {
           process.stdout.write(chalk.white(buf));
         }
+        process.stdout.write(`\x1b[${inputBoxRow + 2};1H`);
+        process.stdout.write(BOTTOM);
+        const cursorPos = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
+        process.stdout.write(`\x1b[${inputBoxRow + 1};${cursorPos + 1}H`);
+      }
+      process.stdout.write("\x1b[?25h");
+    }
+
+    function updateInput() {
+      process.stdout.write("\x1b[?25l");
+      if (isAfterCommand && inputBoxDrawn) {
+        process.stdout.write("\x1b[2K\x1b[1G");
+        
+        const bufLines = buf.split("\n");
+        if (bufLines.length > 1) {
+          // Multi-line
+          const linesToShow = Math.min(bufLines.length, 8);
+          for (let i = 0; i < linesToShow; i++) {
+            const line = bufLines[i];
+            const displayLine = line.length > (terminalWidth - 6)
+              ? line.substring(0, terminalWidth - 6) + "…"
+              : line;
+            process.stdout.write("  " + chalk.white(displayLine));
+            if (i < linesToShow - 1) {
+              process.stdout.write("\n");
+            }
+          }
+          
+          // Show indicator if more lines
+          if (bufLines.length > linesToShow) {
+            const remaining = bufLines.length - linesToShow;
+            process.stdout.write("\n" + chalk.dim(`  ... and ${remaining} more line${remaining > 1 ? 's' : ''}`));
+          }
+        } else {
+          // Single line
+          if (buf.length === 0) {
+            process.stdout.write(PREFIX_TEXT);
+          } else if (showCommandList) {
+            process.stdout.write(PREFIX_TEXT);
+          } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
+            const suggestionRemainder = currentAiSuggestion.substring(buf.length);
+            process.stdout.write(chalk.white(buf) + chalk.gray(suggestionRemainder));
+          } else {
+            process.stdout.write(chalk.white(buf));
+          }
+        }
+        
         const visibleLength = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
         process.stdout.write(`\x1b[1G`);
         process.stdout.write(`\x1b[${visibleLength}C`);
@@ -301,21 +556,60 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
 
       process.stdout.write(`\x1b[${inputBoxRow};1H`);
       process.stdout.write(TOP);
-      process.stdout.write(`\x1b[${inputBoxRow + 1};1H`);
-      if (buf.length === 0) {
-        process.stdout.write(PREFIX_TEXT);
-      } else if (showCommandList) {
-        process.stdout.write(PREFIX_TEXT);
-      } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
-        const suggestionRemainder = currentAiSuggestion.substring(buf.length);
-        process.stdout.write(chalk.white(buf) + chalk.gray(suggestionRemainder));
+      
+      // Handle multi-line buffer
+      const bufLines = buf.split("\n");
+      const isMultiLineBuf = bufLines.length > 1;
+
+      if (isMultiLineBuf) {
+        // Display multi-line content
+        const linesToShow = Math.min(bufLines.length, 8); // Max 8 lines visible
+        
+        for (let i = 0; i < linesToShow; i++) {
+          process.stdout.write(`\x1b[${inputBoxRow + 1 + i};1H`);
+          process.stdout.write("\x1b[2K");  // Clear line
+          const line = bufLines[i];
+          const displayLine = line.length > (terminalWidth - 6)
+            ? line.substring(0, terminalWidth - 6) + "…"
+            : line;
+          process.stdout.write("  ");  // Left padding
+          process.stdout.write(chalk.white(displayLine));
+        }
+        
+        // Show "more lines" indicator if needed
+        if (bufLines.length > linesToShow) {
+          const indicatorRow = inputBoxRow + 1 + linesToShow;
+          process.stdout.write(`\x1b[${indicatorRow};1H`);
+          process.stdout.write("\x1b[2K");
+          const remaining = bufLines.length - linesToShow;
+          process.stdout.write(chalk.dim(`  ... and ${remaining} more line${remaining > 1 ? 's' : ''}`));
+          process.stdout.write(`\x1b[${indicatorRow + 1};1H`);
+          process.stdout.write(BOTTOM);
+        } else {
+          const bottomRow = inputBoxRow + 1 + linesToShow;
+          process.stdout.write(`\x1b[${bottomRow};1H`);
+          process.stdout.write(BOTTOM);
+        }
+        
+        process.stdout.write(`\x1b[${inputBoxRow + 1};1H`);
       } else {
-        process.stdout.write(chalk.white(buf));
+        // Display single-line
+        process.stdout.write(`\x1b[${inputBoxRow + 1};1H`);
+        if (buf.length === 0) {
+          process.stdout.write(PREFIX_TEXT);
+        } else if (showCommandList) {
+          process.stdout.write(PREFIX_TEXT);
+        } else if (currentAiSuggestion && currentAiSuggestion.startsWith(buf.toLowerCase())) {
+          const suggestionRemainder = currentAiSuggestion.substring(buf.length);
+          process.stdout.write(chalk.white(buf) + chalk.gray(suggestionRemainder));
+        } else {
+          process.stdout.write(chalk.white(buf));
+        }
+        process.stdout.write(`\x1b[${inputBoxRow + 2};1H`);
+        process.stdout.write(BOTTOM);
+        const cursorPos = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
+        process.stdout.write(`\x1b[${inputBoxRow + 1};${cursorPos + 1}H`);
       }
-      process.stdout.write(`\x1b[${inputBoxRow + 2};1H`);
-      process.stdout.write(BOTTOM);
-      const cursorPos = buf.length === 0 ? stripAnsi(PREFIX_TEXT).length : buf.length;
-      process.stdout.write(`\x1b[${inputBoxRow + 1};${cursorPos + 1}H`);
       process.stdout.write("\x1b[?25h");
     }
 
@@ -337,7 +631,162 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
       process.stdin.removeListener("data", onKey);
     }
 
+    // ═══════════════════════════════════════════════════════════
+    //  REVERSE SEARCH (Ctrl+R)
+    // ═══════════════════════════════════════════════════════════
+    function startReverseSearch() {
+      isReverseSearch = true;
+      reverseSearchQuery = "";
+      reverseSearchResults = [];
+      reverseSearchIndex = 0;
+      performReverseSearch();
+    }
+
+    function performReverseSearch() {
+      if (!reverseSearchQuery) {
+        reverseSearchResults = [];
+        updateInput();
+        return;
+      }
+      
+      const allHist = [...persistentHistory, ...commandHistory].reverse();
+      reverseSearchResults = allHist.filter(cmd => 
+        cmd.toLowerCase().includes(reverseSearchQuery.toLowerCase())
+      );
+      reverseSearchIndex = 0;
+      
+      if (reverseSearchResults.length > 0) {
+        buf = reverseSearchResults[0];
+      }
+      updateInput();
+    }
+
+    function drawReverseSearchBanner() {
+      const banner = chalk.bgBlue.white(" REVERSE SEARCH ") + 
+                     chalk.blue(` "${reverseSearchQuery}"`) +
+                     (reverseSearchResults.length > 0 
+                       ? chalk.gray(` (${reverseSearchIndex + 1}/${reverseSearchResults.length})`)
+                       : chalk.yellow(" (no results)"));
+      process.stdout.write(`\x1b[${inputStartRow - 2};1H`);
+      process.stdout.write("\x1b[2K");
+      process.stdout.write(banner);
+      if (reverseSearchResults.length > 0) {
+        process.stdout.write(`\x1b[${inputStartRow - 1};1H`);
+        process.stdout.write("\x1b[2K");
+        process.stdout.write(chalk.gray("  ") + chalk.white(reverseSearchResults[reverseSearchIndex]));
+      }
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    //  FILE PATH COMPLETION (Tab)
+    // ═══════════════════════════════════════════════════════════
+    function getFileCompletions(partialPath) {
+      try {
+        // Extract the path part (last word if multiple words)
+        const parts = partialPath.split(/\s+/);
+        const pathPart = parts[parts.length - 1];
+        
+        // Handle @path syntax
+        let searchPath = pathPart;
+        let hasAtSymbol = false;
+        if (searchPath.startsWith("@")) {
+          searchPath = searchPath.substring(1);
+          hasAtSymbol = true;
+        }
+        
+        // Get directory and file prefix
+        const dir = path.dirname(searchPath) || ".";
+        const base = path.basename(searchPath) || "";
+        
+        // Resolve directory path
+        const resolvedDir = dir === "." ? process.cwd() : path.resolve(process.cwd(), dir);
+        
+        if (!fs.existsSync(resolvedDir)) {
+          return [];
+        }
+        
+        const entries = fs.readdirSync(resolvedDir, { withFileTypes: true });
+        const completions = entries
+          .filter(entry => entry.name.startsWith(base))
+          .map(entry => {
+            const fullPath = path.join(dir, entry.name);
+            const suffix = entry.isDirectory() ? "/" : "";
+            return hasAtSymbol ? "@" + fullPath + suffix : fullPath + suffix;
+          })
+          .slice(0, 20); // Limit to 20 suggestions
+        
+        return completions;
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function showPathCompletions() {
+      if (pathSuggestions.length === 0) return;
+      
+      const prefix = chalk.yellow("\n  ╭─ Path Completions ─────────────────────────\n");
+      const suggestions = pathSuggestions
+        .slice(0, 10)
+        .map(s => chalk.cyan("  │ ") + chalk.white(s))
+        .join("\n");
+      const suffix = pathSuggestions.length > 10
+        ? chalk.gray(`  │ ... and ${pathSuggestions.length - 10} more\n`)
+        : "";
+      const end = chalk.yellow("  ╰────────────────────────────────────────────\n");
+      
+      process.stdout.write(prefix + suggestions + "\n" + suffix + end);
+    }
+
     function onKey(key) {
+      // Handle paste events (multi-line content with newlines)
+      if (key.includes("\n") && key.length > 1 && !isPasteMode) {
+        const lines = key.split("\n");
+        // Filter out empty lines at start/end but keep content lines
+        const contentLines = lines.filter((line, idx) => {
+          // Keep line if it has content OR if it's in the middle (preserve formatting)
+          return line.length > 0 || (idx > 0 && idx < lines.length - 1);
+        });
+
+        if (contentLines.length > 0) {
+          pastedContent = contentLines.join("\n");
+          buf = pastedContent;
+          isPasteMode = true;
+
+          // Simply print a newline, then the box with content
+          // This avoids cursor positioning issues
+          const { TOP, BOTTOM } = getSeparators(true);
+          
+          // Calculate how many rows we need
+          const linesNeeded = Math.min(contentLines.length, 8); // Max 8 lines visible
+          
+          // Print blank line + top border
+          process.stdout.write("\n" + TOP + "\n");
+          
+          // Draw content lines
+          for (let i = 0; i < linesNeeded; i++) {
+            const line = contentLines[i] || "";
+            const displayLine = line.length > (terminalWidth - 6) 
+              ? line.substring(0, terminalWidth - 6) + "…" 
+              : line;
+            process.stdout.write("  " + chalk.white(displayLine) + "\n");
+          }
+          
+          // Show "more lines" indicator if content is longer
+          if (contentLines.length > linesNeeded) {
+            const remaining = contentLines.length - linesNeeded;
+            process.stdout.write(chalk.dim(`  ... and ${remaining} more line${remaining > 1 ? 's' : ''}`) + "\n");
+          }
+          
+          // Draw bottom border
+          process.stdout.write(BOTTOM + "\n");
+          process.stdout.write(chalk.dim("  (Press Enter to submit, Ctrl+C to cancel)") + "\n");
+          
+          // Position cursor at the end
+          inputBoxDrawn = true;
+        }
+        return;
+      }
+
       if (key.length > 1 && key.charCodeAt(0) === 27) {
         if (key.length >= 3) {
           const lastChar = key[key.length - 1];
@@ -371,6 +820,28 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
       }
 
       if (key === "\t") {
+        // Path completion: if buffer contains @ or looks like a path
+        const lastWord = buf.split(/\s+/).pop();
+        if (lastWord.startsWith("@") || lastWord.includes("/") || lastWord.includes("\\")) {
+          pathSuggestions = getFileCompletions(lastWord);
+          if (pathSuggestions.length > 0) {
+            // Auto-complete if only one match
+            if (pathSuggestions.length === 1) {
+              const parts = buf.split(/\s+/);
+              parts[parts.length - 1] = pathSuggestions[0];
+              buf = parts.join(" ");
+              pathSuggestions = [];
+            } else {
+              // Show suggestions
+              pathSuggestionIndex = 0;
+              showPathCompletions();
+            }
+            updateInput();
+            return;
+          }
+        }
+        
+        // Default: AI suggestion or command list
         if (currentAiSuggestion && currentAiSuggestion.length > buf.trimEnd().length) {
           const trimmedBuf = buf.trimEnd();
           const lastSpaceIndex = trimmedBuf.lastIndexOf(' ');
@@ -387,6 +858,31 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
         showCommandList = !showCommandList;
         selectedIndex = 0;
         drawAll();
+        return;
+      }
+
+      // Ctrl+R - Reverse search
+      if (key === "\u0012" || key.charCodeAt(0) === 18) {
+        if (!isReverseSearch) {
+          startReverseSearch();
+        } else {
+          // Navigate to next result
+          if (reverseSearchResults.length > 0) {
+            reverseSearchIndex = (reverseSearchIndex + 1) % reverseSearchResults.length;
+            buf = reverseSearchResults[reverseSearchIndex];
+            updateInput();
+          }
+        }
+        return;
+      }
+
+      // Escape during reverse search - exit it
+      if (isReverseSearch && (key === "\u001b" || key === "\u001b[")) {
+        isReverseSearch = false;
+        reverseSearchQuery = "";
+        reverseSearchResults = [];
+        buf = "";
+        updateInput();
         return;
       }
 
@@ -408,6 +904,17 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
       }
 
       if (key === "\r" || key === "\n") {
+        // If multi-line paste mode is active, submit the entire content
+        if (isPasteMode && buf.trim().length > 0) {
+          isPasteMode = false; // Reset paste mode
+          pastedContent = ""; // Clear pasted content
+          cleanup();
+          process.stdout.write("\n");
+          process.stdout.write(chalk.green(`✓ Received ${buf.split("\n").length} lines of input\n`));
+          resolve(buf.trim());
+          return;
+        }
+        
         if (showCommandList && ALL_COMMANDS[selectedIndex]) {
           cleanup();
           process.stdout.write("\n");
@@ -492,6 +999,15 @@ async function getInput(commandHistory = [], historyIndexRef = -1, getHistoryInd
       }
 
       if (key >= " ") {
+        // If in reverse search mode, build the search query
+        if (isReverseSearch) {
+          reverseSearchQuery += key;
+          performReverseSearch();
+          drawReverseSearchBanner();
+          updateInput();
+          return;
+        }
+        
         buf += key;
         if (buf === "/") {
           cleanup();
@@ -1794,6 +2310,20 @@ async function generateAiSuggestions(inputText) {
     { text: "verify completion of", desc: "status" },
     { text: "confirm completion of", desc: "status" },
 
+    // Shell & Command Execution
+    { text: "/shell", desc: "shell" },
+    { text: "/exec", desc: "shell" },
+    { text: "/run", desc: "shell" },
+    { text: "/exec ls", desc: "shell" },
+    { text: "/exec git status", desc: "shell" },
+    { text: "/exec npm install", desc: "shell" },
+    { text: "/run npm start", desc: "shell" },
+    { text: "run this command", desc: "shell" },
+    { text: "execute this", desc: "shell" },
+    { text: "shell command", desc: "shell" },
+    { text: "terminal command", desc: "shell" },
+    { text: "run shell command", desc: "shell" },
+
     // Miscellaneous & Common
     { text: "just do it", desc: "misc" },
     { text: "go ahead", desc: "misc" },
@@ -2027,13 +2557,7 @@ const ALL_COMMANDS = [
   { cmd: "/history",         desc: "Show last 10 conversation turns" },
   { cmd: "/status",          desc: "Project info, file count, session stats" },
   { cmd: "/chat",            desc: "Start interactive chat mode" },
-  { cmd: "/fast",            desc: "Scaffold a full FastAPI project" },
-  { cmd: "/template",        desc: "Create project from template" },
-  { cmd: "/sp.constitution", desc: "Generate CONSTITUTION.md — AI rules" },
-  { cmd: "/sp.specify",      desc: "Generate SPECIFICATION.md — full spec" },
-  { cmd: "/sp.task",         desc: "Generate TASK.md — task breakdown" },
-  { cmd: "/sp.plan",         desc: "Generate PLAN.md — implementation plan" },
-  { cmd: "/sp.implement",    desc: "Generate IMPLEMENTATION.md" },
+  { cmd: "/memory",          desc: "View stored session memories" },
   { cmd: "/search",          desc: "Search the web for documentation" },
   { cmd: "/fetch",           desc: "Fetch content from a URL" },
   { cmd: "/git",             desc: "Git operations (status, commit, push)" },
@@ -2047,6 +2571,14 @@ const ALL_COMMANDS = [
   { cmd: "/memory",          desc: "View stored memories" },
   { cmd: "/deps",            desc: "Build dependency graph" },
   { cmd: "/scaffold",        desc: "Scaffold new project" },
+  { cmd: "/shell",           desc: "Launch interactive shell with AI commentary" },
+  { cmd: "/exec",            desc: "Execute command with AI commentary" },
+  { cmd: "/run",             desc: "Run command with AI commentary (alias)" },
+  { cmd: "/smart",           desc: "Smart execution with auto-fix & verification" },
+  { cmd: "/auto",            desc: "Auto mode with intelligent retry (alias)" },
+  { cmd: "/fix",             desc: "Auto-fix specific error or issue" },
+  { cmd: "/metrics",         desc: "View performance metrics" },
+  { cmd: "/reset-metrics",   desc: "Reset performance statistics" },
 ];
 
 async function showCommandSelector() {
@@ -2153,24 +2685,33 @@ async function showCommandSelector() {
 
 process.on("SIGINT", () => {
   console.log(chalk.gray("\n\n  Goodbye!\n"));
-  process.exit(0);
+  // Save history before exit
+  const savedHistory = loadHistory();
+  saveHistory(savedHistory);
+  process.exit(EXIT_CODES.SIGINT);
 });
 
 // ─── MAIN LOOP ───────────────────────────────────────
 async function main() {
+  // Load persistent history
+  const persistentHistory = loadHistory();
   const commandHistory = [];
   let historyIndex = -1;
   let isFirstInput = true;
 
+  if (VERBOSE_MODE && persistentHistory.length > 0) {
+    console.log(chalk.green(`✓ Loaded ${persistentHistory.length} commands from history`));
+  }
+
   while (true) {
     try {
-      const input = await getInput(commandHistory, historyIndex, () => historyIndex, null, !isFirstInput);
+      const input = await getInput(commandHistory, historyIndex, () => historyIndex, null, !isFirstInput, persistentHistory);
       process.stdout.write("\n");
       const trimmed = input.trim();
       if (trimmed === "__SHOW_SELECTOR__") {
         const selectedCmd = await showCommandSelector();
         if (selectedCmd) {
-          await processCommand(selectedCmd, commandHistory);
+          await processCommand(selectedCmd, commandHistory, persistentHistory);
         }
         continue;
       }
@@ -2178,22 +2719,29 @@ async function main() {
         commandHistory.push(trimmed);
         historyIndex = -1;
       }
-      await processCommand(trimmed, commandHistory);
+      await processCommand(trimmed, commandHistory, persistentHistory);
       isFirstInput = false;
     } catch (error) {
       if (error.isTtyError || error.name === "ExitPromptError") {
+        // Save history before exit
+        const allHistory = [...persistentHistory, ...commandHistory];
+        saveHistory(allHistory);
         console.log(chalk.gray("\n\n  Goodbye!\n"));
-        process.exit(0);
+        process.exit(EXIT_CODES.SUCCESS);
       }
       await new Promise(r => setTimeout(r, 100));
-      console.log(chalk.red("\n❌ Error:"), error.message);
+      if (VERBOSE_MODE) {
+        console.error(chalk.red(`[ERROR] ${error.stack}`));
+      } else {
+        console.log(chalk.red("\n❌ Error:"), error.message);
+      }
       console.log();
       await new Promise(r => setTimeout(r, 200));
     }
   }
 }
 
-async function processCommand(trimmed, commandHistory = []) {
+async function processCommand(trimmed, commandHistory = [], persistentHistory = []) {
   await new Promise(r => setTimeout(r, 20));
 
   if (trimmed === "?") {
@@ -2212,8 +2760,15 @@ async function processCommand(trimmed, commandHistory = []) {
     return;
   }
   if (trimmed.toLowerCase() === "exit" || trimmed.toLowerCase() === "quit") {
-    console.log(chalk.gray("\n  Goodbye!\n"));
-    process.exit(0);
+    // Save history before exit
+    const allHistory = [...persistentHistory, ...commandHistory];
+    saveHistory(allHistory);
+    if (JSON_OUTPUT) {
+      console.log(JSON.stringify({ action: "exit", message: "Goodbye!" }, null, 2));
+    } else {
+      console.log(chalk.gray("\n  Goodbye!\n"));
+    }
+    process.exit(EXIT_CODES.SUCCESS);
   }
   if (trimmed === "/help") {
     const selectedCmd = await showCommandSelector();
@@ -2411,6 +2966,201 @@ async function processCommand(trimmed, commandHistory = []) {
     console.log();
     return;
   }
+
+
+  // ═══════════════════════════════════════════════════════════
+  //  HISTORY COMMAND - View and search command history
+  // ═══════════════════════════════════════════════════════════
+
+  if (trimmed.startsWith("/history")) {
+    const args = trimmed.replace("/history", "").trim();
+    const allHist = [...persistentHistory, ...commandHistory];
+    
+    if (args === "--clear") {
+      saveHistory([]);
+      console.log(chalk.green("\n✓ Command history cleared\n"));
+      return;
+    }
+    
+    if (args) {
+      // Search history
+      const searchResults = allHist.filter(cmd => 
+        cmd.toLowerCase().includes(args.toLowerCase())
+      );
+      
+      if (JSON_OUTPUT) {
+        console.log(JSON.stringify({ action: "history", search: args, results: searchResults }, null, 2));
+      } else {
+        console.log(chalk.cyan(`\n📜 History search results for "${args}":\n`));
+        if (searchResults.length === 0) {
+          console.log(chalk.yellow("  No matching commands found\n"));
+        } else {
+          searchResults.forEach((cmd, i) => {
+            console.log(`  ${chalk.gray(String(i + 1).padStart(4))}. ${chalk.white(cmd)}`);
+          });
+          console.log(chalk.gray(`\n  Total: ${searchResults.length} commands\n`));
+        }
+      }
+      return;
+    }
+    
+    // Show recent history
+    const recent = allHist.slice(-50);
+    if (JSON_OUTPUT) {
+      console.log(JSON.stringify({ action: "history", total: allHist.length, recent }, null, 2));
+    } else {
+      console.log(chalk.cyan("\n📜 Recent Command History:\n"));
+      recent.forEach((cmd, i) => {
+        console.log(`  ${chalk.gray(String(i + 1).padStart(4))}. ${chalk.white(cmd)}`);
+      });
+      console.log(chalk.gray(`\n  Showing ${recent.length} of ${allHist.length} total commands\n`));
+    }
+    return;
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  //  UNDO COMMAND - Restore from backups
+  // ═══════════════════════════════════════════════════════════
+
+  if (trimmed === "/undo") {
+    const backupDir = path.join(process.cwd(), ".spark-backups");
+    
+    if (!fs.existsSync(backupDir)) {
+      console.log(chalk.yellow("\n⚠️  No backups found\n"));
+      return;
+    }
+    
+    const backups = fs.readdirSync(backupDir)
+      .filter(f => f.endsWith('.bak'))
+      .sort()
+      .reverse();
+    
+    if (backups.length === 0) {
+      console.log(chalk.yellow("\n⚠️  No backups found\n"));
+      return;
+    }
+    
+    if (JSON_OUTPUT) {
+      console.log(JSON.stringify({ action: "undo", available: backups.length, latest: backups[0] }, null, 2));
+    } else {
+      console.log(chalk.cyan(`\n🔄 Available Backups (${backups.length}):\n`));
+      backups.slice(0, 10).forEach((backup, i) => {
+        const stats = fs.statSync(path.join(backupDir, backup));
+        console.log(`  ${chalk.gray(String(i + 1).padStart(4))}. ${chalk.white(backup)}`);
+        console.log(`       ${chalk.gray(`Modified: ${stats.mtime.toLocaleString()}`)}\n`);
+      });
+      
+      // Restore the latest backup
+      const latestBackup = backups[0];
+      const backupPath = path.join(backupDir, latestBackup);
+      const originalPath = path.join(process.cwd(), latestBackup.replace('.bak', ''));
+      
+      try {
+        fs.copyFileSync(backupPath, originalPath);
+        console.log(chalk.green(`\n✓ Restored from backup: ${latestBackup}\n`));
+      } catch (e) {
+        console.log(chalk.red(`\n✗ Failed to restore: ${e.message}\n`));
+      }
+    }
+    return;
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  //  CONFIG COMMAND - View/edit configuration
+  // ═══════════════════════════════════════════════════════════
+
+  if (trimmed.startsWith("/config")) {
+    const args = trimmed.replace("/config", "").trim();
+    
+    const config = {
+      streaming: process.env.SPARK_STREAMING !== "false",
+      streamingSpeed: parseInt(process.env.SPARK_STREAMING_SPEED || "8"),
+      autoApprove: process.env.SPARK_AUTO === "true",
+      autoFix: process.env.SPARK_AUTOFIX !== "false",
+      noColor: NO_COLOR,
+      jsonOutput: JSON_OUTPUT,
+      verbose: VERBOSE_MODE,
+      quiet: QUIET_MODE,
+    };
+    
+    if (JSON_OUTPUT) {
+      console.log(JSON.stringify({ action: "config", settings: config }, null, 2));
+    } else {
+      console.log(chalk.cyan("\n⚙️  Configuration:\n"));
+      Object.entries(config).forEach(([key, value]) => {
+        const displayValue = typeof value === "boolean" 
+          ? (value ? chalk.green("✓ ON") : chalk.red("✗ OFF"))
+          : chalk.white(value);
+        console.log(`  ${chalk.cyan(key.padEnd(20))} ${displayValue}`);
+      });
+      console.log(chalk.gray("\n  Tip: Use environment variables to change settings\n"));
+    }
+    return;
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  //  AUTO-DETECT COMPLEX TASKS
+  //  If user input looks like a complex task, auto-route to TODO
+  // ═══════════════════════════════════════════════════════════
+  
+  /**
+   * Auto-detect if input is a complex task
+   * Returns true if it looks like a multi-step task
+   */
+  function isComplexTask(input) {
+    if (!input || input.length < 5) return false;
+    
+    // Keywords that indicate a complex task
+    const complexKeywords = [
+      'create', 'build', 'deploy', 'setup', 'configure',
+      'generate', 'scaffold', 'init', 'initialize',
+      'develop', 'develop', 'migrate', 'upgrade',
+      'project', 'application', 'app', 'system',
+      'full.*stack', 'mern', 'mean', 'rest.*api',
+      'build.*deploy', 'build.*test', 'test.*deploy',
+      'production', 'production-ready'
+    ];
+    
+    // Check for multiple keywords (indicates complex task)
+    let keywordCount = 0;
+    for (const keyword of complexKeywords) {
+      const regex = new RegExp(`\\b${keyword}\\b`, 'i');
+      if (regex.test(input)) {
+        keywordCount++;
+      }
+    }
+    
+    // If 2+ keywords found, it's likely a complex task
+    if (keywordCount >= 2) {
+      return true;
+    }
+    
+    // Check for AND/OR patterns indicating multiple steps
+    if (/\s+(and|or|then|\+|&&)\s+/i.test(input)) {
+      return true;
+    }
+    
+    // Check for action verbs with objects (complex intent)
+    const complexPatterns = [
+      /create.*with/i,
+      /build.*and/i,
+      /setup.*then/i,
+      /deploy.*to/i,
+      /develop.*for/i,
+      /make.*project/i,
+      /create.*application/i,
+      /build.*complete/i
+    ];
+    
+    if (complexPatterns.some(pattern => pattern.test(input))) {
+      return true;
+    }
+    
+    return false;
+  }
+  
+  // Auto-detect is disabled: all tasks now use the Agentic Loop via generateCode.
+  // The generateCode function now natively handles multi-step complex reasoning.
 
   await generateCode(trimmed);
 }

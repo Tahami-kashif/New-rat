@@ -10,6 +10,12 @@ const nextConfig = {
       { protocol: "https", hostname: "**.pixabay.com" },
     ],
   },
+  webpackDevMiddleware: (config) => {
+    config.watchOptions = {
+      ignored: /node_modules|\.git|\.next|\.spark-backups/,
+    };
+    return config;
+  },
 };
 
 export default nextConfig;

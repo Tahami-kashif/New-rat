@@ -1,0 +1,35 @@
+{
+  "last": "Starting the Next.js development server",
+  "history": [
+    {
+      "role": "user",
+      "content": "start my application",
+      "timestamp": "2026-04-27T11:54:56.829Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Starting the Next.js development server",
+      "timestamp": "2026-04-27T11:55:04.895Z"
+    },
+    {
+      "role": "user",
+      "content": "hello",
+      "timestamp": "2026-04-27T12:04:48.758Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Hi there! What would you like to build or fix today?",
+      "timestamp": "2026-04-27T12:04:55.178Z"
+    },
+    {
+      "role": "user",
+      "content": "start my application",
+      "timestamp": "2026-04-27T12:05:09.497Z"
+    },
+    {
+      "role": "assistant",
+      "content": "Starting the Next.js development server",
+      "timestamp": "2026-04-27T12:05:14.941Z"
+    }
+  ]
+}

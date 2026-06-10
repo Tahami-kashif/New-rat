@@ -1,0 +1,66 @@
+"use client";
+
+import { useState } from "react";
+
+export const metadata = {
+  title: "Calculator",
+  description: "Simple scientific calculator built with Next.js",
+};
+
+export default function CalculatorPage() {
+  const [expression, setExpression] = useState("");
+  const [result, setResult] = useState<string | null>(null);
+
+  const evaluate = (expr: string) => {
+    try {
+      // Using Function constructor for a quick eval. In production replace with a safe parser.
+      // eslint-disable-next-line no-new-func
+      const fn = new Function(`"use strict";return (${expr})`);
+      const res = fn();
+      return res.toString();
+    } catch (e) {
+      return "Error";
+    }
+  };
+
+  const handleCalculate = () => {
+    const trimmed = expression.trim();
+    if (trimmed) {
+      const res = evaluate(trimmed);
+      setResult(res);
+    }
+  };
+
+  const handleKeyPress = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Enter") {
+      handleCalculate();
+    }
+  };
+
+  return (
+    <main className="min-h-screen bg-gray-50 flex flex-col items-center p-8">
+      <h1 className="text-4xl font-bold mb-6 text-gray-900">Calculator</h1>
+      <div className="w-full max-w-md space-y-4">
+        <input
+          type="text"
+          placeholder="Enter expression, e.g., 2+2*3"
+          value={expression}
+          onChange={(e) => setExpression(e.target.value)}
+          onKeyPress={handleKeyPress}
+          className="w-full p-3 border rounded text-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+        />
+        <button
+          onClick={handleCalculate}
+          className="w-full bg-indigo-600 text-white py-2 rounded hover:bg-indigo-700 transition"
+        >
+          Calculate
+        </button>
+        {result !== null && (
+          <div className="p-4 bg-white rounded shadow">
+            <p className="text-xl font-semibold">Result: {result}</p>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}

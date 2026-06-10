@@ -1,6 +1,7 @@
 import Header from '../components/Header';
 import Testimonial from '../components/Testimonial';
 import Link from 'next/link';
+import Back from "./../components/Back";
 
 export default function Home() {
   const heroBg = 'https://picsum.photos/seed/lifestyle-0/800/600';
@@ -131,6 +132,7 @@ export default function Home() {
           </div>
         </div>
       </footer>
-    </main>
+            <Back />
+      </main>
   );
 }
